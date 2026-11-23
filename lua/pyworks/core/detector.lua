@@ -463,6 +463,7 @@ M.get_kernel_for_language = get_kernel_for_language
 M._match_kernel_in_specs = match_kernel_in_specs
 M._find_python_in_venv = find_python_in_venv
 M._fetch_kernelspecs = fetch_kernelspecs
+M._auto_init_molten = auto_init_molten
 -- Export for testing
 M.detect_notebook_language = detect_notebook_language
 

@@ -4,26 +4,95 @@
 local detector = require("pyworks.core.detector")
 
 describe("detector", function()
+	-- Stub harness for the kernel chain: replaces utils.async_system_call
+	-- so no real jupyter/ipykernel subprocess ever runs. Controlled by the
+	-- `state` table per test.
+	local function stub_kernel_chain(state)
+		local utils = require("pyworks.utils")
+		local orig_async = utils.async_system_call
+		local calls = {}
+		utils.async_system_call = function(cmd, callback, _opts)
+			table.insert(calls, cmd)
+			if cmd[1] == "jupyter" then
+				callback(true, '{"kernelspecs":{}}')
+			elseif cmd[2] == "-c" and cmd[3] == "import ipykernel" then
+				callback(state.ipykernel_ok ~= false)
+			else
+				-- the ipykernel install dispatch
+				callback(true, "")
+			end
+			return nil
+		end
+		return {
+			calls = calls,
+			restore = function()
+				utils.async_system_call = orig_async
+			end,
+		}
+	end
+
+	-- Build a fake venv: a real executable script at bin/python so
+	-- find_python_in_venv succeeds.
+	local function fake_venv()
+		local root = vim.fn.tempname()
+		vim.fn.mkdir(root .. "/.venv/bin", "p")
+		local py = root .. "/.venv/bin/python"
+		vim.fn.writefile({ "#!/bin/sh", "exit 0" }, py)
+		vim.fn.setfperm(py, "rwxr-xr-x")
+		return root, py
+	end
+
 	describe("get_kernel_for_language", function()
-		it("should return nil when no kernel found and ipykernel missing", function()
-			-- This test requires mocking jupyter kernel list
-			-- Skip for now as it requires extensive mocking
-			pending("requires kernel mocking")
+		local cache = require("pyworks.core.cache")
+
+		before_each(function()
+			cache.invalidate("kernel_list")
 		end)
 
-		it("should create kernel when venv exists but no kernel found", function()
-			pending("requires kernel mocking")
+		it("returns nil (and never dispatches an install) when ipykernel is missing", function()
+			local stub = stub_kernel_chain({ ipykernel_ok = false })
+			local root, _py = fake_venv()
+
+			local result, err_result = "__unset__", nil
+			detector.get_kernel_for_language("python", root .. "/main.py", function(kernel)
+				result = kernel
+			end)
+
+			stub.restore()
+			vim.fn.delete(root, "rf")
+
+			assert.is_nil(result, "missing ipykernel must resolve to nil")
+			assert.equals(2, #stub.calls, "only the kernelspec list and the ipykernel probe may run — no install")
+			for _, cmd in ipairs(stub.calls) do
+				assert.not_equals("install", cmd[4], "no install may be dispatched when ipykernel is missing")
+			end
 		end)
 
-		it("should validate ipykernel before creating kernel", function()
-			-- Setup: Create venv without ipykernel
-			local temp_project = vim.fn.tempname()
-			vim.fn.mkdir(temp_project .. "/.venv/bin", "p")
-			local python_exe = temp_project .. "/.venv/bin/python3"
+		it("creates and returns a kernel when the venv is complete", function()
+			local stub = stub_kernel_chain({ ipykernel_ok = true })
+			local root, _py = fake_venv()
 
-			-- Create a fake python that doesn't have ipykernel
-			-- This requires system-level mocking
-			pending("requires Python mocking infrastructure")
+			local result = "__unset__"
+			detector.get_kernel_for_language("python", root .. "/main.py", function(kernel)
+				result = kernel
+			end)
+
+			stub.restore()
+
+			-- The kernel name mirrors create_kernel_for_project: parent dir
+			-- of a tmpdir is a hash-like name, so compute it the same way.
+			local project_name = vim.fn.fnamemodify(root, ":t")
+			local parent_name = vim.fn.fnamemodify(vim.fn.fnamemodify(root, ":h"), ":t")
+			local expected = (parent_name .. "_" .. project_name):lower():gsub("[^%w_]", "_")
+
+			local install_cmd = stub.calls[3]
+			assert.is_not_nil(install_cmd, "kernel creation must dispatch an ipykernel install")
+			assert.equals("install", install_cmd[4])
+
+			assert.are.equal(expected, result, "the created kernel name must be returned to the caller")
+			assert.is_truthy(result:match("^[%w%-_%.]+$"), "kernel name must pass the safety pattern")
+
+			vim.fn.delete(root, "rf")
 		end)
 	end)
 
@@ -244,35 +313,90 @@ describe("detector", function()
 	end)
 
 	describe("auto_init_molten", function()
+		local cache = require("pyworks.core.cache")
+		local stub
+		local molten_init_calls
+		local molten_init_should_fail
+
+		before_each(function()
+			cache.invalidate("kernel_list")
+			molten_init_calls = 0
+			molten_init_should_fail = false
+			stub = stub_kernel_chain({ ipykernel_ok = true })
+
+			-- Molten availability check + init are vim.cmd-driven; a stub
+			-- user command makes the guard testable without Molten.
+			vim.api.nvim_create_user_command("MoltenInit", function(ev)
+				molten_init_calls = molten_init_calls + 1
+				if molten_init_should_fail then
+					error("stubbed MoltenInit failure")
+				end
+				vim.g._test_kernel_arg = ev.args
+			end, { nargs = "?" })
+
+			-- Run the deferred init dispatch synchronously.
+			local orig_defer = vim.defer_fn
+			vim.defer_fn = function(fn, _ms)
+				fn()
+			end
+			stub.restore_defer = function()
+				vim.defer_fn = orig_defer
+			end
+		end)
+
+		after_each(function()
+			pcall(vim.api.nvim_del_user_command, "MoltenInit")
+			stub.restore()
+			if stub.restore_defer then
+				stub.restore_defer()
+			end
+		end)
+
 		it("should not init twice for same buffer", function()
-			local temp_file = vim.fn.tempname() .. ".py"
+			local root = fake_venv()
+			local temp_file = root .. "/main.py"
 			vim.fn.writefile({ "print('test')" }, temp_file)
 			vim.cmd("edit " .. temp_file)
 			local bufnr = vim.api.nvim_get_current_buf()
 
-			-- First call
-			-- Note: This requires molten.nvim to be installed
-			-- Skip if not available
-			if vim.fn.exists(":MoltenInit") == 0 then
-				pending("requires molten.nvim")
-				return
-			end
+			detector._auto_init_molten("python", temp_file)
+			assert.equals(1, molten_init_calls, "first call must initialize")
 
-			-- Mark as already attempted
-			vim.b[bufnr].molten_init_attempted = true
+			-- The guard: a second call on the same buffer is a no-op.
+			detector._auto_init_molten("python", temp_file)
 
-			-- Second call should skip
-			-- This is testing the guard clause
-			-- Actual init testing requires molten.nvim mock
+			assert.equals(1, molten_init_calls, "the attempted-flag must prevent a second init")
+			assert.is_true(vim.b[bufnr].molten_initialized)
 
 			vim.cmd("bdelete!")
-			vim.fn.delete(temp_file)
+			vim.fn.delete(root, "rf")
 		end)
 
 		it("should allow retry on failure", function()
-			-- When init fails, molten_init_attempted should be reset to false
-			-- to allow manual retry
-			pending("requires molten.nvim mocking")
+			local root = fake_venv()
+			local temp_file = root .. "/main.py"
+			vim.fn.writefile({ "print('test')" }, temp_file)
+			vim.cmd("edit " .. temp_file)
+			local bufnr = vim.api.nvim_get_current_buf()
+
+			molten_init_should_fail = true
+			detector._auto_init_molten("python", temp_file)
+
+			assert.equals(1, molten_init_calls, "the init attempt must have been dispatched")
+			assert.falsy(vim.b[bufnr].molten_initialized, "a failed init must not set the initialized flag")
+			assert.is_false(
+				vim.b[bufnr].molten_init_attempted,
+				"a failed init must reset the attempted flag so the user can retry"
+			)
+
+			-- The retry path now succeeds.
+			molten_init_should_fail = false
+			detector._auto_init_molten("python", temp_file)
+			assert.equals(2, molten_init_calls)
+			assert.is_true(vim.b[bufnr].molten_initialized)
+
+			vim.cmd("bdelete!")
+			vim.fn.delete(root, "rf")
 		end)
 	end)
 
