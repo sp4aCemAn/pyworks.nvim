@@ -101,21 +101,18 @@ vim.api.nvim_create_autocmd("FileType", {
 			-- Check if jupytext successfully converted the file
 			local first_line = vim.api.nvim_buf_get_lines(ev.buf, 0, 1, false)[1] or ""
 			if first_line:match("^{") then
-				-- It's still JSON, jupytext didn't work
-				local utils = require("pyworks.utils")
-				local project_dir = utils.get_project_paths(filepath)
-				local project_type = utils.detect_project_type(project_dir)
-				local project_rel = vim.fn.fnamemodify(project_dir, ":~:.")
+			-- It's still JSON, jupytext didn't work
+			local utils = require("pyworks.utils")
+			local project_dir, venv_path = utils.get_project_paths(filepath)
+			local project_type = utils.detect_project_type(project_dir)
+			local venv_rel = vim.fn.fnamemodify(venv_path, ":~:.")
 
-				vim.notify(
-					string.format("[Error] %s notebook not converted: jupytext missing", project_type),
-					vim.log.levels.ERROR
-				)
-				vim.notify(
-					string.format("[Hint] Run :PyworksSetup to create venv at: %s/.venv", project_rel),
-					vim.log.levels.INFO
-				)
-				return
+			vim.notify(
+				string.format("[Error] %s notebook not converted: jupytext missing", project_type),
+				vim.log.levels.ERROR
+			)
+			vim.notify(string.format("[Hint] Run :PyworksSetup to create venv at: %s", venv_rel), vim.log.levels.INFO)
+			return
 			end
 
 			-- Jupytext worked, handle the notebook

@@ -241,6 +241,46 @@ describe("utils", function()
 		end)
 	end)
 
+	describe("preferred venv name plumbing", function()
+		local saved_pyworks
+
+		before_each(function()
+			saved_pyworks = package.loaded["pyworks"]
+		end)
+
+		after_each(function()
+			package.loaded["pyworks"] = saved_pyworks
+		end)
+
+		it("get_project_paths honors python.preferred_venv_name", function()
+			local temp_project = vim.fn.tempname()
+			vim.fn.mkdir(temp_project .. "/myenv", "p")
+			vim.fn.writefile({ "" }, temp_project .. "/pyproject.toml")
+
+			-- Stub the plugin config: utils resolves the venv name lazily
+			-- through pyworks.get_config (the documented cycle-break).
+			package.loaded["pyworks"] = {
+				get_config = function()
+					return { python = { preferred_venv_name = "myenv" } }
+				end,
+			}
+			local fresh_utils = require("pyworks.utils")
+
+			local project_dir, venv_path = fresh_utils.get_project_paths(temp_project .. "/main.py")
+
+			assert.equals(temp_project, project_dir)
+			assert.equals(temp_project .. "/myenv", venv_path, "configured venv name must be honored")
+
+			vim.fn.delete(temp_project, "rf")
+		end)
+
+		it("get_venv_name falls back to .venv before setup() runs", function()
+			package.loaded["pyworks"] = false -- force pcall failure path
+			local fresh_utils = require("pyworks.utils")
+			assert.equals(".venv", fresh_utils.get_venv_name())
+		end)
+	end)
+
 	describe("path utilities", function()
 		it("path_join should concatenate paths", function()
 			local result = utils.path_join("foo", "bar", "baz.txt")

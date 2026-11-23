@@ -50,6 +50,16 @@ function M.better_select(prompt, items, callback)
 	end
 end
 
+-- Local venv directory name from config (python.preferred_venv_name).
+-- Lazy require mirrors the get_packages()/get_mode() cycle-break pattern:
+-- utils is required by pyworks/init, so a top-level require would cycle.
+-- Falls back to ".venv" before setup() runs.
+function M.get_venv_name()
+	local ok, pyworks = pcall(require, "pyworks")
+	local cfg = ok and pyworks.get_config and pyworks.get_config() or nil
+	return (cfg and cfg.python and cfg.python.preferred_venv_name) or ".venv"
+end
+
 -- Get cached project paths
 -- Now accepts optional filepath to detect project from file location
 function M.get_project_paths(filepath)
@@ -99,7 +109,7 @@ function M.get_project_paths(filepath)
 
 	cache.last_key = cache_key
 	cache.project_dir = project_dir
-	local local_venv = project_dir .. "/.venv"
+	local local_venv = project_dir .. "/" .. M.get_venv_name()
 	cache.venv_path = local_venv
 	if vim.fn.isdirectory(local_venv) ~= 1 then
 		if vim.env.VIRTUAL_ENV and vim.fn.isdirectory(vim.env.VIRTUAL_ENV) == 1 then

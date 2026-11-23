@@ -85,16 +85,13 @@ function M.handle_notebook(filepath)
 		-- Get project info for better instructions
 		local project_dir, venv_path = utils.get_project_paths(filepath)
 		local project_type = utils.detect_project_type(project_dir)
-		local project_rel = vim.fn.fnamemodify(project_dir, ":~:.")
+		local venv_rel = vim.fn.fnamemodify(venv_path, ":~:.")
 
 		notifications.notify(
 			string.format("Cannot open %s notebook: jupytext not found", project_type),
 			vim.log.levels.ERROR
 		)
-		notifications.notify(
-			string.format("Run :PyworksSetup to create venv at: %s/.venv", project_rel),
-			vim.log.levels.INFO
-		)
+		notifications.notify(string.format("Run :PyworksSetup to create venv at: %s", venv_rel), vim.log.levels.INFO)
 		return
 	end
 
@@ -389,86 +386,60 @@ local function auto_init_molten(language, filepath)
 	end)
 end
 
--- Python file handler
-function M.handle_python(filepath)
-	-- Set up Python host for this file's project
+-- Shared detection report for handle_python / handle_python_notebook
+-- (previously ~35 duplicated lines that had drifted). Emits the venv
+-- status for the file's project using the REAL resolved venv_path
+-- (never a hardcoded "/.venv" guess — v0.4.1). kind is "project" or
+-- "notebook" (message wording only). Returns true when the venv exists
+-- and the caller should proceed; false after emitting guidance (caller
+-- returns early).
+local function report_project_and_venv(filepath, kind)
 	local python = require("pyworks.languages.python")
 	python.setup_python_host(filepath)
 
-	-- Show detailed project and venv detection
 	local project_dir, venv_path = utils.get_project_paths(filepath)
 
-	-- Get relative paths for cleaner display
 	local file_rel = vim.fn.fnamemodify(filepath, ":~:.")
-	local project_rel = vim.fn.fnamemodify(project_dir, ":~:.")
-	local venv_exists = vim.fn.isdirectory(venv_path) == 1
-
-	-- Detect project type
 	local project_type = utils.detect_project_type(project_dir)
+	local venv_exists = vim.fn.isdirectory(venv_path) == 1
+	local venv_rel = vim.fn.fnamemodify(venv_path, ":~:.")
 
-	-- Show detection results (deduplication handles repeats)
 	if venv_exists then
-		notifications.notify(
-			string.format("%s project: venv at %s/.venv", project_type, project_rel),
-			vim.log.levels.INFO
-		)
-	else
-		notifications.notify(
-			string.format("%s project: No venv for %s", project_type, file_rel),
-			vim.log.levels.WARN,
-			{ action_required = true }
-		)
-		notifications.notify(
-			string.format("Run :PyworksSetup to create venv at: %s/.venv", project_rel),
-			vim.log.levels.INFO
-		)
-		-- Don't auto-create on file open, but still set up for manual creation
-		-- Store filepath for PyworksSetup command
+		notifications.notify(string.format("%s %s: venv at %s", project_type, kind, venv_rel), vim.log.levels.INFO)
+		return true
+	end
+
+	notifications.notify(
+		string.format("%s %s: No venv for %s", project_type, kind, file_rel),
+		vim.log.levels.WARN,
+		{ action_required = true }
+	)
+	notifications.notify(string.format("Run :PyworksSetup to create venv at: %s", venv_rel), vim.log.levels.INFO)
+	return false
+end
+
+-- Python file handler
+function M.handle_python(filepath)
+	if not report_project_and_venv(filepath, "project") then
+		-- Don't auto-create on file open, but still set up for manual
+		-- creation: store filepath for the PyworksSetup command
 		vim.b.pyworks_filepath = filepath
 		return
 	end
 
+	local python = require("pyworks.languages.python")
 	python.handle_file(filepath)
 	auto_init_molten("python", filepath)
 end
 
 -- Python notebook handler
 function M.handle_python_notebook(filepath)
-	-- Set up Python host for this file's project
-	local python = require("pyworks.languages.python")
-	python.setup_python_host(filepath)
-
-	-- Show detailed project and venv detection for notebooks
-	local project_dir, venv_path = utils.get_project_paths(filepath)
-
-	-- Get relative paths for cleaner display
-	local file_rel = vim.fn.fnamemodify(filepath, ":~:.")
-	local project_rel = vim.fn.fnamemodify(project_dir, ":~:.")
-	local venv_exists = vim.fn.isdirectory(venv_path) == 1
-
-	-- Detect project type
-	local project_type = utils.detect_project_type(project_dir)
-
-	-- Show detection results (first time only, not forced)
-	if venv_exists then
-		notifications.notify(
-			string.format("%s notebook: venv at %s/.venv", project_type, project_rel),
-			vim.log.levels.INFO
-		)
-	else
-		notifications.notify(
-			string.format("%s notebook: No venv for %s", project_type, file_rel),
-			vim.log.levels.WARN,
-			{ action_required = true }
-		)
-		notifications.notify(
-			string.format("Run :PyworksSetup to create venv at: %s/.venv", project_rel),
-			vim.log.levels.INFO
-		)
+	if not report_project_and_venv(filepath, "notebook") then
 		-- Don't auto-create for notebooks, let user decide
 		return
 	end
 
+	local python = require("pyworks.languages.python")
 	python.handle_file(filepath, { is_notebook = true })
 	auto_init_molten("python", filepath)
 end
