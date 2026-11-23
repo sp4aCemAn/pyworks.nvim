@@ -31,18 +31,21 @@ describe("keymaps", function()
 		it("should create keymaps for python buffers", function()
 			keymaps.setup_buffer_keymaps()
 
-			-- Check that some keymaps were created
+			-- Navigation keymaps (<leader>j]/[ etc.) are set unconditionally,
+			-- with or without Molten. NOTE: map.lhs comes back with the leader
+			-- key EXPANDED (nvim_buf_get_keymap returns raw bytes), so match
+			-- on the suffix — the same trick the jk test below uses.
 			local maps = vim.api.nvim_buf_get_keymap(test_bufnr, "n")
 			local has_pyworks_map = false
 			for _, map in ipairs(maps) do
-				if map.lhs and map.lhs:match("<leader>j") then
+				local lhs = map.lhs or ""
+				if lhs:match("j[jklv%]%[]$") then
 					has_pyworks_map = true
 					break
 				end
 			end
 
-			-- Note: This may be false if Molten is not available
-			-- The test mainly verifies no errors occur
+			assert.is_true(has_pyworks_map, "buffer keymaps must be registered after setup")
 		end)
 	end)
 
@@ -358,11 +361,26 @@ describe("keymaps", function()
 
 	describe("_wait_for_cell_completion", function()
 		it("should call callback with false on timeout", function()
-			-- This test uses a very short timeout for testing
-			-- We can't easily test the actual timeout without mocking vim.uv
+			-- opts.timeout_ms is the test hook (v0.4.1): the timeout path
+			-- (close_timer + callback ordering) is now reachable without
+			-- waiting the production 30s.
+			local callback_called = false
+			local callback_success, callback_reason = nil, nil
 
-			-- Just verify the function exists and is callable
-			assert.is_function(keymaps._wait_for_cell_completion)
+			keymaps._wait_for_cell_completion(test_bufnr, function(success, reason)
+				callback_called = true
+				callback_success = success
+				callback_reason = reason
+			end, { timeout_ms = 100 })
+
+			assert.is_true(
+				vim.wait(2000, function()
+					return callback_called
+				end, 25),
+				"timeout path must fire the callback"
+			)
+			assert.is_false(callback_success)
+			assert.equals("timeout", callback_reason)
 		end)
 
 		it("should call callback immediately if new output appears", function()
@@ -641,19 +659,19 @@ describe("keymaps", function()
 
 	describe("event suppression", function()
 		it("should preserve eventignore after suppression", function()
-			local original = vim.o.eventignore
-
 			vim.o.eventignore = "BufEnter"
 
-			vim.api.nvim_buf_set_lines(test_bufnr, 0, -1, false, {
-				"# %%",
-				"print('cell 1')",
-				"# %%",
-				"print('cell 2')",
-			})
+			-- Success path: eventignore restored
+			keymaps._with_suppressed_events(function() end)
+			assert.equals("BufEnter", vim.o.eventignore, "suppression must restore eventignore on success")
 
-			-- eventignore should still be what we set (or restored to original)
-			vim.o.eventignore = original
+			-- Error path: eventignore STILL restored, and the error propagates
+			local ok, err = pcall(keymaps._with_suppressed_events, function()
+				error("deliberate")
+			end)
+			assert.is_false(ok, "the wrapped error must propagate")
+			assert.truthy(tostring(err):match("deliberate"))
+			assert.equals("BufEnter", vim.o.eventignore, "suppression must restore eventignore even when fn errors")
 		end)
 	end)
 
@@ -688,17 +706,22 @@ describe("keymaps", function()
 		it("should have cell navigation functions available", function()
 			keymaps.setup_buffer_keymaps()
 
-			-- Verify navigation keymaps exist
+			-- Verify navigation keymaps exist — these are set with or
+			-- without Molten (unconditional block in setup_buffer_keymaps).
+			-- map.lhs arrives with the leader EXPANDED, so suffix-match.
 			local maps = vim.api.nvim_buf_get_keymap(test_bufnr, "n")
-			local nav_keymaps = {}
+			local next_map, prev_map = false, false
 			for _, map in ipairs(maps) do
-				if map.lhs then
-					nav_keymaps[map.lhs] = true
+				local lhs = map.lhs or ""
+				if lhs:match("j%]$") then
+					next_map = true
+				elseif lhs:match("j%[$") then
+					prev_map = true
 				end
 			end
 
-			-- These keymaps are always set (with or without Molten)
-			-- Check for at least one navigation keymap
+			assert.is_true(next_map, "<leader>j] must be registered")
+			assert.is_true(prev_map, "<leader>j[ must be registered")
 		end)
 	end)
 

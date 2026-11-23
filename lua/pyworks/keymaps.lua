@@ -185,8 +185,12 @@ local function get_highest_completed_output(bufnr)
 end
 
 -- Wait for cell execution to complete by monitoring Out[N] ✓ Done pattern
--- Calls callback(success) when a new completed output appears or timeout
-local function wait_for_cell_completion(bufnr, callback)
+-- Calls callback(success) when a new completed output appears or timeout.
+-- opts.timeout_ms overrides CELL_TIMEOUT_MS (test hook; the M._ export
+-- passes it through so the timeout path is actually testable).
+local function wait_for_cell_completion(bufnr, callback, opts)
+	opts = opts or {}
+	local timeout_ms = opts.timeout_ms or CELL_TIMEOUT_MS
 	local start_time = vim.uv.now()
 	local initial_completed = get_highest_completed_output(bufnr)
 
@@ -223,7 +227,7 @@ local function wait_for_cell_completion(bufnr, callback)
 			end
 
 			-- Check timeout
-			if vim.uv.now() - start_time > CELL_TIMEOUT_MS then
+			if vim.uv.now() - start_time > timeout_ms then
 				close_timer()
 				debug_log("wait_for_cell_completion: TIMEOUT")
 				-- Debug: dump extmarks on timeout to see what we missed
@@ -795,5 +799,6 @@ M._is_markdown_cell = is_markdown_cell
 M._wait_for_cell_completion = wait_for_cell_completion
 M._debug_dump_extmarks = debug_dump_extmarks
 M._get_molten_namespace = get_molten_namespace
+M._with_suppressed_events = with_suppressed_events
 
 return M
