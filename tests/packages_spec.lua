@@ -301,6 +301,42 @@ describe("packages", function()
 			local _, invalid = packages.validate_package_names(invalid_input)
 			assert.equals(#invalid_input, #invalid, "every malformed entry must be rejected")
 		end)
+
+		it("rejects pip option lookalikes spelled without leading dashes", function()
+			-- Charset-valid names, so layer 1 alone passes them; the option
+			-- lookalike layer must reject them (a user typing one meant the
+			-- pip OPTION, and the PyPI package registered under that name is
+			-- a squat vector).
+			local lookalikes = {
+				"extra-index-url",
+				"index-url",
+				"find-links",
+				"trusted-host",
+				"no-deps",
+				"dry-run",
+			}
+			local _, invalid = packages.validate_package_names(lookalikes)
+			assert.equals(#lookalikes, #invalid, "every option lookalike must be rejected")
+		end)
+
+		it("rejects option lookalikes in alternate spellings and with specifiers", function()
+			local _, invalid = packages.validate_package_names({
+				"extra_index_url", -- underscores normalize to dashes
+				"Extra-Index.URL", -- case + dot normalize too
+				"index-url>=1.0", -- version suffix does not rescue it
+				"no_deps[extra]", -- extras do not either
+			})
+			assert.equals(4, #invalid, "normalization must not be fooled by case/separator spelling")
+		end)
+
+		it("does NOT deny single common words that are real/plausible packages", function()
+			-- False-positive doctrine (httpie precedent): words that are also
+			-- ordinary package names stay installable even though some are
+			-- single-word pip options.
+			local ok, invalid = packages.validate_package_names({ "user", "pre", "target", "upgrade", "zebrafish" })
+			assert.same({ "user", "pre", "target", "upgrade", "zebrafish" }, ok)
+			assert.is_true(#invalid == 0)
+		end)
 	end)
 
 	describe("installed-packages cache keying and invalidation", function()

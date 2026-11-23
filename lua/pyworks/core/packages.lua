@@ -928,12 +928,52 @@ local PACKAGE_PATTERNS = {
 	"^" .. BODY .. EXTRAS .. "[<>=!~]+[0-9.]+$",
 	"^" .. BODY .. "[<>=!~]+[0-9.]+$",
 }
+
+-- Layer 2 of name validation: pip option spellings WITHOUT their leading
+-- dashes. These are charset-valid package names, so layer 1 alone accepts
+-- them — but a user typing `:PyworksAdd extra-index-url` meant the OPTION,
+-- and installing whatever PyPI package registered under that name runs
+-- untrusted setup.py. Compared in normalized form (lowercase, [_.] runs ->
+-- "-", via normalize_package_name), so "extra_index_url" and
+-- "Extra-Index.URL" are caught too.
+--
+-- Deliberately NARROW: multi-word or unambiguous option names only.
+-- Single common words that are also real or plausible PyPI packages
+-- ("user", "pre", "target", "root", "prefix", "upgrade", "constraint",
+-- "editable") are NOT denied — false-positive blocking of legitimate
+-- packages violates the typosquat false-positive doctrine (the "httpie"
+-- precedent in is_typosquat).
+local pip_option_lookalikes = {
+	["index-url"] = true,
+	["extra-index-url"] = true,
+	["find-links"] = true,
+	["trusted-host"] = true,
+	["require-hashes"] = true,
+	["force-reinstall"] = true,
+	["ignore-installed"] = true,
+	["no-build-isolation"] = true,
+	["no-cache-dir"] = true,
+	["break-system-packages"] = true,
+	["prefer-binary"] = true,
+	["only-binary"] = true,
+	["no-binary"] = true,
+	["dry-run"] = true,
+	["no-deps"] = true,
+}
+
 local function is_valid_package_name(name)
 	if not name or name == "" then
 		return false
 	end
 	for _, pattern in ipairs(PACKAGE_PATTERNS) do
 		if name:find(pattern) then
+			-- Charset-valid BUT option-shaped: reject pip option spellings
+			-- missing their leading dashes. Strip any extras/version first so
+			-- "extra-index-url[foo]" is caught by the same rule.
+			local base = name:match("^[%w_%-%.]+")
+			if base and pip_option_lookalikes[normalize_package_name(base)] then
+				return false
+			end
 			return true
 		end
 	end
