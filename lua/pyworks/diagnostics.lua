@@ -85,24 +85,30 @@ function M.run_diagnostics()
 	table.insert(report, "Working Directory: " .. vim.fn.getcwd())
 	table.insert(report, "")
 
-	-- Virtual Environment
+	-- Virtual Environment — resolved through the SAME path logic the
+	-- plugin uses everywhere else (project-aware anchoring + configured
+	-- python.preferred_venv_name), not a cwd-relative ".venv" guess.
 	table.insert(report, "Virtual Environment:")
-	local venv_path = ".venv"
+	local project_dir, venv_path = utils.get_project_paths()
 	local has_venv = vim.fn.isdirectory(venv_path) == 1
-	table.insert(report, "  .venv: " .. (has_venv and "EXISTS" or "NOT FOUND"))
+	local venv_rel = vim.fn.fnamemodify(venv_path, ":~:.")
+	table.insert(report, "  Project root: " .. vim.fn.fnamemodify(project_dir, ":~:."))
+	table.insert(report, "  " .. venv_rel .. ": " .. (has_venv and "EXISTS" or "NOT FOUND"))
 
 	if has_venv then
-		local python_paths = { ".venv/bin/python", ".venv/bin/python3" }
+		local python_paths = { venv_path .. "/bin/python", venv_path .. "/bin/python3" }
 		for _, path in ipairs(python_paths) do
-			local exists = vim.fn.executable(path) == 1
-			if exists then
-				table.insert(report, "  " .. path .. ": FOUND")
+			if vim.fn.executable(path) == 1 then
+				table.insert(report, "  " .. vim.fn.fnamemodify(path, ":~:.") .. ": FOUND")
 				break
 			end
 		end
 		table.insert(
 			report,
-			"  .venv/bin/pip: " .. (vim.fn.executable(".venv/bin/pip") == 1 and "FOUND" or "NOT FOUND")
+			"  "
+				.. venv_rel
+				.. "/bin/pip: "
+				.. (vim.fn.executable(venv_path .. "/bin/pip") == 1 and "FOUND" or "NOT FOUND")
 		)
 	end
 
@@ -171,8 +177,12 @@ function M.run_diagnostics()
 		)
 	end
 
-	-- Display in new buffer
-	vim.cmd("new")
+	-- Display in new buffer (guarded: window limits can make :new fail)
+	local ok_new = pcall(vim.cmd, "new")
+	if not ok_new then
+		vim.notify("Cannot open diagnostics window: no free window space", vim.log.levels.WARN)
+		return
+	end
 	local buf = vim.api.nvim_get_current_buf()
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, report)
 	vim.bo[buf].buftype = "nofile"

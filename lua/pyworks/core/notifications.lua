@@ -193,7 +193,10 @@ function M.notify_missing_packages(packages, language)
 		message = string.format("[%s] Missing %d packages: %s", language, #packages, table.concat(packages, ", "))
 	end
 
-	message = message .. "\nPress <leader>pi to install"
+	-- Hint via the user COMMAND, not a keymap: <leader>pi is the default
+	-- mapping but disappears under skip_keymaps/remaps; :PyworksSync is
+	-- the stable interface.
+	message = message .. "\nRun :PyworksSync to install"
 
 	M.notify(message, vim.log.levels.WARN, { action_required = true })
 end
