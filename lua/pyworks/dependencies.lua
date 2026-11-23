@@ -30,9 +30,12 @@ local function detect_image_backend()
 		return "kitty", true, "Detected WezTerm (kitty protocol)"
 	end
 
-	-- Check for iTerm2 (supports inline images)
+	-- Check for iTerm2 — NOT kitty-protocol capable (it has its own inline
+	-- image escape codes, which image.nvim's kitty backend does not speak).
+	-- Claiming support here produced broken renders instead of an honest
+	-- warning (v0.4.1).
 	if iterm_session or term_program:lower():match("iterm") then
-		return "kitty", true, "Detected iTerm2 (kitty protocol)"
+		return "kitty", false, "Detected iTerm2 - no kitty graphics protocol; images likely won't render"
 	end
 
 	-- Check for X11 environments (ueberzug)
@@ -315,5 +318,8 @@ function M.install_dependencies()
 		vim.notify("Pyworks: All dependencies are properly configured!", vim.log.levels.INFO)
 	end
 end
+
+-- Test hooks (private-function convention: M._name)
+M._detect_image_backend = detect_image_backend
 
 return M
