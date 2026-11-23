@@ -80,12 +80,9 @@ function M.setup_python_host(filepath)
 
 	for _, python_path in ipairs(python_candidates) do
 		if vim.fn.executable(python_path) == 1 then
-			if filepath then
-				vim.b.python3_host_prog = python_path
-				vim.g.python3_host_prog = python_path
-			else
-				vim.g.python3_host_prog = python_path
-			end
+			-- Global only: Neovim's provider never reads b:python3_host_prog,
+			-- so the old buffer-local assignment was a no-op.
+			vim.g.python3_host_prog = python_path
 			break
 		end
 	end
@@ -493,10 +490,6 @@ function M.install_packages(package_list, filepath, opts)
 		end
 	end
 
-	if #package_list == 0 then
-		return true
-	end
-
 	-- Typosquat guard (see packages.is_typosquat)
 	local safe, blocked = get_packages().filter_typosquats(package_list)
 	if next(blocked) ~= nil then
@@ -884,9 +877,6 @@ end
 -- List installed Python packages (with timeout to prevent UI blocking)
 function M.list_python_packages()
 	local filepath = get_current_filepath()
-	if filepath == "" then
-		filepath = nil
-	end
 
 	if not M.has_venv(filepath) then
 		notifications.notify_error("No Python virtual environment found")
