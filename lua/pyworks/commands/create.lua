@@ -200,26 +200,20 @@ local function generate_notebook_json(kernel_info, imports)
 	return json_str, nil
 end
 
--- Write notebook JSON to file
+-- Write notebook JSON to file — ATOMIC (v0.4.1): validated as notebook
+-- JSON, written to a temp file, renamed over the target. Previously a
+-- plain io.write: a mid-write failure could truncate a freshly created
+-- notebook (harmless for brand-new files, destructive on overwrite).
 local function write_notebook_file(filename, json_str)
-	local file, err = io.open(filename, "w")
-	if not file then
-		return false, "Failed to create file: " .. (err or "unknown error")
-	end
-
-	local write_ok, write_err = pcall(function()
-		file:write(json_str)
-		file:close()
-	end)
-
-	if not write_ok then
-		pcall(function()
-			file:close()
-		end)
-		return false, "Failed to write notebook: " .. (write_err or "unknown error")
-	end
-
-	return true, nil
+	return utils.atomic_file_write(filename, json_str, {
+		validate = function(content)
+			local ok_json, decoded = pcall(vim.fn.json_decode, content)
+			if not ok_json or type(decoded) ~= "table" or decoded.nbformat == nil then
+				return false, "not valid notebook JSON"
+			end
+			return true
+		end,
+	})
 end
 
 -- Open notebook and verify jupytext conversion

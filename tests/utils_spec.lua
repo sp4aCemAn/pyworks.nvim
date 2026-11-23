@@ -281,6 +281,50 @@ describe("utils", function()
 		end)
 	end)
 
+	describe("atomic_file_write", function()
+		it("writes content and leaves no temp file behind", function()
+			local temp_file = vim.fn.tempname()
+
+			local ok, err = utils.atomic_file_write(temp_file, '{"nbformat": 4}')
+
+			assert.is_true(ok, err)
+			assert.equals('{"nbformat": 4}', vim.fn.readfile(temp_file)[1])
+			assert.equals(0, vim.fn.filereadable(temp_file .. ".tmp"), "temp file must be renamed away")
+
+			vim.fn.delete(temp_file, "rf")
+		end)
+
+		it("leaves the original file untouched when validation fails", function()
+			local temp_file = vim.fn.tempname()
+			vim.fn.writefile({ "original" }, temp_file)
+
+			local ok, err = utils.atomic_file_write(temp_file, '{"broken"', {
+				validate = function()
+					return false, "not notebook JSON"
+				end,
+			})
+
+			assert.is_false(ok)
+			assert.truthy(err:match("validation"))
+			assert.equals("original", vim.fn.readfile(temp_file)[1], "failed write must not destroy the target")
+			assert.equals(0, vim.fn.filereadable(temp_file .. ".tmp"), "temp file must be cleaned up")
+
+			vim.fn.delete(temp_file, "rf")
+		end)
+
+		it("refuses empty content outright", function()
+			local temp_file = vim.fn.tempname()
+
+			local ok, err = utils.atomic_file_write(temp_file, "")
+
+			assert.is_false(ok)
+			assert.truthy(err:match("empty"))
+			assert.equals(0, vim.fn.filereadable(temp_file))
+
+			vim.fn.delete(temp_file, "rf")
+		end)
+	end)
+
 	describe("path utilities", function()
 		it("path_join should concatenate paths", function()
 			local result = utils.path_join("foo", "bar", "baz.txt")

@@ -359,6 +359,58 @@ function M.safe_file_read(filepath)
 	return content_or_err
 end
 
+-- Atomic file write (the pattern from jupytext's write_ipynb_content,
+-- generalized v0.4.1): content goes to a temp file next to the target,
+-- optionally validated, then renamed over the target. Any failure leaves
+-- the original file untouched — a truncated write must never destroy an
+-- existing file. opts.validate(content) -> ok, err (optional).
+function M.atomic_file_write(filepath, content, opts)
+	vim.validate({
+		filepath = { filepath, "string" },
+		content = { content, "string" },
+		opts = { opts, "table", true },
+	})
+	opts = opts or {}
+
+	if content == "" then
+		return false, "refusing to write empty content"
+	end
+
+	local tmp_path = filepath .. ".tmp"
+	local file, open_err = io.open(tmp_path, "w")
+	if not file then
+		return false, "cannot create temp file: " .. (open_err or "unknown error")
+	end
+
+	local write_ok, write_err = pcall(function()
+		file:write(content)
+	end)
+	local close_ok, close_err = pcall(function()
+		file:close()
+	end)
+
+	if not write_ok or not close_ok then
+		pcall(os.remove, tmp_path)
+		return false, "failed to write temp file: " .. (write_err or close_err or "unknown error")
+	end
+
+	if opts.validate then
+		local valid, verr = opts.validate(content)
+		if not valid then
+			pcall(os.remove, tmp_path)
+			return false, "content failed validation: " .. (verr or "unknown reason")
+		end
+	end
+
+	local renamed, rename_err = os.rename(tmp_path, filepath)
+	if not renamed then
+		pcall(os.remove, tmp_path)
+		return false, "failed to replace target file: " .. (rename_err or "unknown error")
+	end
+
+	return true, nil
+end
+
 -- Check if command exists
 function M.command_exists(cmd)
 	-- Use vim.fn.executable for safety instead of shell command
