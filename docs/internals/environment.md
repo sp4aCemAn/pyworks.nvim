@@ -16,7 +16,25 @@ uv available? → uv venv <path>          (preferred, always probed regardless
 
 The venv location itself is decided by `utils.get_project_paths`
 (detection.md): project `.venv` first; name overridable by
-`config.python.preferred_venv_name`.
+`config.python.preferred_venv_name`. **Path anchoring (v0.4.1):**
+`get_project_paths` anchors the project-root walk at the GIVEN path —
+a directory anchors at itself, a file/nonexistent path at its
+(would-be) parent — and only uses cwd when NO path is given. The old
+"unreadable path → cwd" fallback was removed: it let a bad filepath
+turn cwd into the project, and `create_venv` then spawned a `.venv` in
+an unrelated directory (observed: the repo root, during unit-test runs
+— green in the read-only container, destructive on a writable host).
+`tests/zzz_hermeticity_spec.lua` is the suite-wide canary for exactly
+this.
+
+**Sync sites (v0.4.1 audit):** `create_venv` itself is synchronous
+(bounded by VENV_CREATE_TIMEOUT_MS). Reachable paths:
+user-invoked `:PyworksSetup` / `:PyworksSync` / `:PyworksAdd` (fine —
+the user asked), the `<leader>pi` flow, and `install_essentials` when
+the venv vanished between detection and probe (rare mid-session edge).
+The AUTO file-open path never creates a venv: `detector.handle_python`
+returns early with the setup hint when no venv exists. Unit tests must
+stub `create_venv` in any spec that can reach it.
 
 ## venv_uses_uv — three heuristics, in order (python.lua:128)
 
