@@ -103,7 +103,7 @@ vim.api.nvim_create_autocmd("FileType", {
 			if first_line:match("^{") then
 				-- It's still JSON, jupytext didn't work
 				local utils = require("pyworks.utils")
-				local project_dir, venv_path = utils.get_project_paths(filepath)
+				local project_dir = utils.get_project_paths(filepath)
 				local project_type = utils.detect_project_type(project_dir)
 				local project_rel = vim.fn.fnamemodify(project_dir, ":~:.")
 
@@ -155,8 +155,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
 -- prevents this by:
 --   1. Checking if a reload is already in progress (global and per-buffer locks)
 --   2. Debouncing rapid successive reload attempts
---   3. Temporarily slowing Molten's tick rate during reload
---   4. Limiting maximum recursion depth
+--   3. Limiting maximum recursion depth
 local function reload_notebook_buffer(filepath, opts)
 	opts = opts or {}
 	local bufnr = opts.bufnr or vim.api.nvim_get_current_buf()
