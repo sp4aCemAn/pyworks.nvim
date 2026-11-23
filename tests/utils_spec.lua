@@ -226,18 +226,34 @@ describe("utils", function()
 			assert.is_boolean(result)
 		end)
 
-		it("should return false when .venv does not exist", function()
-			local temp_dir = vim.fn.tempname()
-			vim.fn.mkdir(temp_dir, "p")
-			local test_file = temp_dir .. "/test.py"
-			vim.fn.writefile({ "" }, test_file)
+		it("should return false when the cwd project has no .venv", function()
+			-- utils.has_venv is CWD-based (no filepath param — unlike
+			-- python.has_venv(filepath)); pin cwd so the host cannot leak in.
+			local saved_cwd = vim.fn.getcwd()
+			local scratch = vim.fn.tempname()
+			vim.fn.mkdir(scratch, "p")
+			vim.cmd("cd " .. vim.fn.fnameescape(scratch))
 
-			-- Test by checking the directory directly
-			local venv_path = temp_dir .. "/.venv"
-			local exists = vim.fn.isdirectory(venv_path) == 1
+			local result = utils.has_venv()
 
-			assert.is_false(exists)
-			vim.fn.delete(temp_dir, "rf")
+			vim.cmd("cd " .. vim.fn.fnameescape(saved_cwd))
+			vim.fn.delete(scratch, "rf")
+
+			assert.is_false(result, "a cwd project without .venv must report has_venv=false")
+		end)
+
+		it("should return true when the cwd project has a .venv", function()
+			local saved_cwd = vim.fn.getcwd()
+			local scratch = vim.fn.tempname()
+			vim.fn.mkdir(scratch .. "/.venv", "p")
+			vim.cmd("cd " .. vim.fn.fnameescape(scratch))
+
+			local result = utils.has_venv()
+
+			vim.cmd("cd " .. vim.fn.fnameescape(saved_cwd))
+			vim.fn.delete(scratch, "rf")
+
+			assert.is_true(result)
 		end)
 	end)
 
