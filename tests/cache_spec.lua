@@ -59,5 +59,19 @@ describe("cache", function()
 			assert.are.equal(2, stats.active)
 			assert.are.equal(0, stats.expired)
 		end)
+
+		it("respects a per-entry TTL override (v0.4.1)", function()
+			-- "jupytext_installed" defaults to a 1h TTL; set it with a
+			-- NEGATIVE TTL so it is expired deterministically (os.time has
+			-- 1s granularity, so ttl=0 is not reliably expired in the same
+			-- second). stats() previously ignored the override entirely and
+			-- reported the entry active.
+			cache_module.set("jupytext_installed", true, -1)
+
+			local stats = cache_module.stats()
+			assert.are.equal(1, stats.total)
+			assert.are.equal(1, stats.expired, "a custom-TTL entry must be counted by ITS ttl, not the default")
+			assert.are.equal(0, stats.active)
+		end)
 	end)
 end)

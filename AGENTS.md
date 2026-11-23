@@ -49,7 +49,7 @@ lua/pyworks/init.lua      setup(), config validation/merge, user commands
                           uninstall/list, package manager detection
   core/packages.lua       import extraction, stdlib/custom filtering,
                           import→PyPI name mappings, name validation
-  core/cache.lua          TTL cache with LRU-ish eviction (MAX 1000)
+  core/cache.lua          TTL cache with oldest-insertion (FIFO) eviction (MAX 1000)
   core/state.lua          in-memory + persisted JSON state (atomic write,
                           debounced save); persistent keys: ^persistent_,
                           ^initialized_

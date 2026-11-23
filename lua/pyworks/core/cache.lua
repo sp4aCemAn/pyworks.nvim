@@ -44,7 +44,12 @@ function M.get(key)
 	end
 
 	local now = os.time()
-	local ttl = entry.ttl or get_ttl(key)
+	-- ~= nil (not `or`): a ttl of 0 is a real "instantly expired" value,
+	-- not an absent override.
+	local ttl = get_ttl(key)
+	if entry.ttl ~= nil then
+		ttl = entry.ttl
+	end
 
 	if now - entry.timestamp > ttl then
 		-- Expired, remove from cache
@@ -55,7 +60,11 @@ function M.get(key)
 	return entry.value
 end
 
--- Evict oldest entries if cache exceeds max size
+-- Evict oldest entries if cache exceeds max size.
+-- Policy: oldest-INSERTION (FIFO by set() timestamp) — get() never
+-- refreshes recency, so this is not LRU despite earlier "LRU-ish"
+-- descriptions; kept because entry counts stay small in practice and
+-- recency-refresh would change TTL semantics.
 local function evict_if_needed()
 	-- Count entries
 	local count = 0
@@ -137,7 +146,14 @@ function M.stats()
 
 	for key, entry in pairs(cache) do
 		count = count + 1
+		-- Respect a per-entry TTL override: get() honors entry.ttl, so the
+		-- stats view must too (previously it used the default table and
+		-- misreported custom-TTL entries as expired). ~= nil, not `or`:
+		-- ttl 0 is a real value, not an absent override.
 		local ttl = get_ttl(key)
+		if entry.ttl ~= nil then
+			ttl = entry.ttl
+		end
 		if now - entry.timestamp > ttl then
 			expired = expired + 1
 		end

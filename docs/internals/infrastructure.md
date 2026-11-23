@@ -4,7 +4,7 @@ Small modules with global blast radius — nearly every flow touches them.
 Their *quirks* are the stuff of heisenbugs, so they're documented to
 surprise level, not feature level.
 
-## core/cache.lua — TTL memo with LRU-ish eviction
+## core/cache.lua — TTL memo with oldest-insertion (FIFO) eviction
 
 - `M.get/M.set/M.invalidate/M.invalidate_pattern/M.stats` (lines 39/94/110/116/133).
 - TTLs: `default_ttl` table (line 13) chosen by **prefix match** of the
