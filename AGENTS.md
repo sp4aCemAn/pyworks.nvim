@@ -14,7 +14,7 @@ and cell execution through Molten + image.nvim. Requires **Neovim >= 0.10**
 
 ```bash
 ./run_tests.sh                 # all plenary specs in tests/
-./run_tests.sh -f utils_spec   # single spec
+./run_tests.sh -f utils_spec.lua   # single spec (needs the .lua suffix)
 ./run_tests.sh -v              # verbose
 stylua --check lua/ tests/     # format check (CI enforces)
 stylua lua/ tests/             # format
