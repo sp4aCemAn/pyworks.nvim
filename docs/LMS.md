@@ -5,7 +5,7 @@
 > sections BEFORE ending any session that changed something meaningful.
 > Keep it lean — prune stale entries, date everything, link don't inline.
 
-Last updated: 2026-11-16
+Last updated: 2026-11-22
 
 ## What this project is
 
@@ -15,30 +15,34 @@ jupytext CLI, cell execution through Molten + image.nvim. POSIX-only,
 Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
 `lua/pyworks/init.lua` (setup/commands). Full module map: `AGENTS.md`.
 
-## Current state (2026-11-16)
+## Current state (2026-11-22)
 
-- **v0.4.0 full-review remediation sweep COMPLETE** on branch `lspcleanup`
-  (commits `f592b02..eb44800`, stacked on the F1-F6 work; nothing pushed).
-  17 slices: atomic .ipynb save; reload safety (`!`-forced); run-all guard +
-  per-iteration revalidation; installed-packages cache fix (pattern
-  invalidation + per-project keys); dead-code deletion (check_compatibility,
-  wrap, PERSISTENT_JUPYTEXT, dead gates); package-name validation on every
-  exec path (+ pip option guard); typosquat lexicographic tie-break;
-  uv-aware jupytext install; md_view window lifecycle + no fold churn;
-  cell-model memoization (818ms→30ms fold pass); kernels + packages chain
-  fully async (UI never blocks on probes); stderr surfacing + bounded
-  `:wait()` everywhere; `packages.sync_scope` config (Colab-style
-  per-project missing packages); `<leader>jm` format key (jfm alias);
-  support-module polish; commands into `setup()`; version 0.4.0 + upstream
-  dep refs; docs refreshed.
-- Gates: container `unit` ALL green (~380 tests), `scenarios` 17/17,
-  `e2e` 7/9 — the 2 red steps remain the KNOWN-UPSTREAM Molten bug
-  (thread #1). stylua clean; selene left to CI.
-- Two NEW gotchas added to AGENTS.md from this sweep: LuaJIT `(...)?`
-  pattern quirk; locals-must-precede-callers (the latter was CAUGHT BY THE
-  E2E SMOKE as a real nil-call on the file-open path — keep that run honest).
-- Everything about running/testing: `test/README.md` +
-  `test/ENVIRONMENT_PLAN.md` (design, findings, security posture).
+- **`linux-fixes` branch COMPLETE** (local, on top of lspcleanup@4403642,
+  20 commits): full remediation of the 2026-11-22 re-review findings
+  (F1–F17). Highlights: pip option-lookalike denylist layer in
+  `validate_package_names` (charset-valid names like `extra-index-url`
+  now rejected); `get_project_paths` anchors at the GIVEN path (never
+  cwd-fallback for bad paths — that bug spawned a real `.venv` in the
+  repo root during test runs); `python_security_spec` is hermetic with a
+  repo-root canary; `tests/zzz_hermeticity_spec.lua` guards the whole
+  suite; jupytext import probe bounded 30s→5s and the create-notebook
+  poll no longer re-probes per tick; dead code removed (molten ns-cache
+  machinery, 3 utils helpers, plugin/ comment rot, b:python3_host_prog);
+  venv messages show the REAL resolved venv_path
+  (`utils.get_venv_name` plumbs `preferred_venv_name`, previously config
+  theater); detector display logic deduped into
+  `report_project_and_venv`; `PyworksResetReloadGuard` registers in
+  setup(); `utils.atomic_file_write` + notebook creation adopts it;
+  stdlib list + tkinter/turtle/wsgiref; iTerm2 no longer claims kitty
+  protocol; cache stats/get honor per-entry TTL (`~=` not `or`) and
+  eviction honestly named FIFO; run_tests.sh summary reachable; detector
+  kernel chain + auto_init_molten unit tests replace pendings;
+  keymaps_spec assertion-free tests now assert.
+- Gates on the branch: full local suite 427 assertions ALL GREEN, exit 0,
+  repo-root stays clean (hermeticity guard green in-suite). stylua/selene
+  NOT installed on this host — CI lint job is the gate for those.
+- The e2e 7/9 known-upstream baseline is untouched (no run-all/polling
+  logic changed; create-notebook poll only).
 
 ## Decisions (dated, with rationale pointers)
 
@@ -103,14 +107,19 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
    `test/env/e2e_smoke.lua` as repro. Also verify once in an interactive
    `shell` session (headless may be the differentiator). **7/9 is the
    baseline — any run-all/polling change must keep exactly that.**
-2. **Push + PR for `lspcleanup`**: F1-F6 + the v0.4.0 sweep are all local.
-   No PRs/pushes until the user asks.
+2. **Push + PR for `lspcleanup` AND `linux-fixes`** (stacked on it): all
+   local. No PRs/pushes until the user asks. Note `linux-fixes` was cut
+   from lspcleanup@4403642 — rebase or merge order matters.
 3. **Interactive eyeball of F6 concealment** on the user's real config:
    cursor motion through the hidden prefix & insert-boundary UX cannot be
    asserted automatically (spike finding #1c); tweak `concealcursor`/scope
    or flip `md_conceal` default based on that report.
 4. **Warm cache before container runs on a cold sandbox** (`warm` is the
    only network-privileged step). Never mount host `$HOME`.
+5. **Container re-run of the suite recommended** after linux-fixes: the
+   unit suite is green locally (host nvim), but CI runs the 4-way matrix —
+   push/PR will exercise stylua+selene for the first time on these 20
+   commits (neither tool is installed on this host).
 
 ## Where things live
 
