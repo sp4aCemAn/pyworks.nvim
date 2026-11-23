@@ -74,6 +74,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Run tests
+EXIT_CODE=0
 if [ -n "$TEST_FILE" ]; then
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo "  Running: $TEST_FILE"
@@ -83,7 +84,7 @@ if [ -n "$TEST_FILE" ]; then
     nvim --headless \
         -u tests/minimal_init.lua \
         -c "PlenaryBustedFile tests/$TEST_FILE" \
-        -c "qa!"
+        -c "qa!" || EXIT_CODE=$?
 else
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo "  Running all tests in tests/"
@@ -93,10 +94,8 @@ else
     nvim --headless \
         -u tests/minimal_init.lua \
         -c "lua require('plenary.test_harness').test_directory('tests/', {minimal_init = 'tests/minimal_init.lua'})" \
-        -c "qa!"
+        -c "qa!" || EXIT_CODE=$?
 fi
-
-EXIT_CODE=$?
 
 echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
