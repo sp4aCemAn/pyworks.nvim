@@ -51,12 +51,24 @@ file saved/opened
 
 ## Guards (in order, all before any subprocess)
 
-1. `is_valid_package_name` → four anchored patterns (v0.4.0, replaces the
+1. `is_valid_package_name` → two layers.
+   **Layer 1 — charset:** four anchored patterns (v0.4.0, replaces the
    old permissive regex): name body `[A-Za-z0-9_][A-Za-z0-9_.%-]*` plus an
    optional BALANCED extras group, optional version specifier
    (`<ops><digits/dots>`). Leading `-` is rejected outright — that is pip
    **option injection**, not a name (array-form argv prevents shell
    injection; pip would still parse `--index-url` as its own option).
+   **Layer 2 — option lookalikes (v0.4.1):** names that are charset-valid
+   but spell a pip option *without* the leading dashes (`extra-index-url`,
+   `find-links`, `trusted-host`, …) are rejected via the
+   `pip_option_lookalikes` set, compared through `normalize_package_name`
+   (so `extra_index_url` and `Extra-Index.URL` are caught; extras/version
+   suffixes do not rescue a name). Rationale: a user typing one meant the
+   option, and the PyPI package registered under that name is a squat
+   vector running untrusted setup.py. The list is deliberately narrow —
+   single common words that are also real/plausible packages (`user`,
+   `pre`, `target`, `root`, `prefix`, `upgrade`, `constraint`, `editable`)
+   are NOT denied (false-positive doctrine, the `httpie` precedent).
    NOTE (LuaJIT): the patterns avoid `(...)?` — LuaJIT's pattern engine
    does not support `?` applied to a capture group. `validate_package_names`
    splits valid/invalid and is called FIRST in `python.install_packages`

@@ -117,7 +117,10 @@ pattern if you touch either module.
   the polling while that run is red — and note its two currently-red steps
   are a KNOWN-UPSTREAM Molten bug, documented in `test/ENVIRONMENT_PLAN.md`.
 - **Shell-injection surface:** package names pass
-  `packages.validate_package_names` and kernel names pass
+  `packages.validate_package_names` (two layers: charset patterns +
+  pip option-lookalike denylist — charset-valid names like
+  `extra-index-url` are rejected; keep new pip options out of real
+  package names when curating) and kernel names pass
   `^[%w%-_%.]+` validation before reaching `vim.cmd`/`vim.system`. Keep
   every new exec path behind a validator.
 - **Typosquat/supply-chain surface:** import names derived from file content

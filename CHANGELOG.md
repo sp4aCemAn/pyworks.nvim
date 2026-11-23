@@ -2,6 +2,30 @@
 
 All notable changes to pyworks.nvim will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Pip option-lookalike names rejected** (security): package names that
+  are charset-valid but spell a pip option without its leading dashes
+  (`extra-index-url`, `find-links`, `trusted-host`, …) are now rejected
+  by `validate_package_names` alongside malformed names and real options
+  (`--index-url`). Previously a name like `extra-index-url` passed
+  validation and would install whatever PyPI package registered under
+  that name — a fat-finger/squat vector. The denylist is deliberately
+  narrow: single common words that are also real packages (`user`,
+  `pre`, `target`) stay installable.
+
+### Fixed
+
+- **Unit tests no longer depend on (or pollute) the host
+  environment**: `python_security_spec` pins cwd/`VIRTUAL_ENV`/
+  `CONDA_PREFIX` for the venv-nil-safety case, stubs `create_venv` and
+  asserts it is never reached by the validation path, and carries a
+  repo-root canary after a bare-tempdir test once spawned a real `.venv`
+  inside the repo (green in the read-only container, red elsewhere —
+  both were "correct").
+
 ## [0.4.0] - 2026-11-16
 
 Full code-review remediation release: data-integrity fixes (atomic notebook
