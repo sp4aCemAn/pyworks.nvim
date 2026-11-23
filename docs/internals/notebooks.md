@@ -12,7 +12,9 @@ recursed into E132 stack overflows.
   `vim.env.PATH`** (line 158-164) so bare `jupytext`/`jupyter` resolve to
   the sandbox/project later (mutating process env — tests rely on this).
 - `is_jupytext_installed` (cached, TTL 1h): PATH check → venv binary →
-  `python -c "import jupytext"` fallback (30s timeout).
+  `python -c "import jupytext"` fallback (**5s bound since v0.4.1** —
+  this is the one KNOWN SYNC SITE on the auto file-open path; result is
+  cached, so the cost is paid at most once per module reload).
   `install_jupytext` picks the install command by what is actually present:
   venv `bin/pip` → `uv pip --python <interpreter>` → `python -m pip`
   (v0.4.0: uv venvs have no pip and the old chain always failed on them).
@@ -73,7 +75,12 @@ with `edit!`. Callers:
 `open_and_verify_notebook` (line 226) which does the same "first line is `{`?"
 check → `configure_notebook_handler()` + `edit!`. If jupytext is missing it
 creates the file but tells the user to `:PyworksSetup`. If jupytext will be
-installed later in-session, poll marker every 1s × 30 (VENV_CHECK_*, line 14).
+installed later in-session, poll every 1s × 30 (VENV_CHECK_*, line 14).
+**v0.4.1:** the poll's readiness check is cache-free executable probes
+only (`jupytext` on PATH / project-venv binary) — the old per-tick
+`cache.invalidate("jupytext_installed")` + full recheck re-ran the
+synchronous `import jupytext` probe every second (a UI stutter per tick);
+the fresh full probe runs once after the poll observes readiness.
 
 ## LSP & markdown ergonomics in notebook buffers (2026-11)
 

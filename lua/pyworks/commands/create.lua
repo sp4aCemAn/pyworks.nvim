@@ -355,11 +355,21 @@ vim.api.nvim_create_user_command("PyworksNewPythonNotebook", function(opts)
 						VENV_CHECK_INTERVAL_MS,
 						vim.schedule_wrap(function()
 							attempts = attempts + 1
-							cache.invalidate("jupytext_installed") -- Clear cache to recheck
 
-							if jupytext.is_jupytext_installed() then
+							-- Cheap, cache-free readiness recheck: executable
+							-- probes only. The old per-tick
+							-- cache.invalidate("jupytext_installed") +
+							-- is_jupytext_installed() re-ran the SYNCHRONOUS
+							-- `import jupytext` module probe every second —
+							-- a UI stutter per tick for the whole poll window.
+							-- The fresh full probe runs once, after readiness.
+							local cli_ready = vim.fn.executable("jupytext") == 1
+								or vim.fn.executable(vim.fn.getcwd() .. "/.venv/bin/jupytext") == 1
+
+							if cli_ready then
 								timer:stop()
 								timer:close()
+								cache.invalidate("jupytext_installed")
 								vim.notify("jupytext installed!", vim.log.levels.INFO)
 								-- Re-configure notebook handler to update PATH with venv's bin directory
 								jupytext.configure_notebook_handler()

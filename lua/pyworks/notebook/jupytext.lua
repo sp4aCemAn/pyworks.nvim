@@ -43,10 +43,16 @@ function M.is_jupytext_installed(filepath)
 		end
 	end
 
-	-- Fallback: check if Python can import jupytext (30s timeout)
+	-- Fallback: check if Python can import jupytext.
+	-- KNOWN SYNC SITE (the one remaining probe on the auto file-open path):
+	-- this runs on the UI thread when neither PATH nor the project venv has
+	-- a jupytext CLI. Bounded at 5s — long enough for a real import on a
+	-- cold cache, short enough that a wedged interpreter cannot freeze the
+	-- editor for 30s on first notebook open. The result is cached (1h TTL),
+	-- so the cost is paid at most once per module reload.
 	local python_path = M.get_python_for_jupytext(filepath)
 	if python_path then
-		local ok = utils.system_with_timeout({ python_path, "-c", "import jupytext" }, 30000)
+		local ok = utils.system_with_timeout({ python_path, "-c", "import jupytext" }, 5000)
 		if ok then
 			cache.set(cache_key, true)
 			return true

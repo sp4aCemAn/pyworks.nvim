@@ -25,6 +25,13 @@ All notable changes to pyworks.nvim will be documented in this file.
   repo-root canary after a bare-tempdir test once spawned a real `.venv`
   inside the repo (green in the read-only container, red elsewhere —
   both were "correct").
+- **Notebook open no longer runs a 30s-bounded synchronous
+  `import jupytext` probe per poll tick**: the
+  `:PyworksNewPythonNotebook` wait loop now uses cache-free executable
+  probes each tick and re-probes fully once on readiness, and the
+  module-import fallback probe in `is_jupytext_installed` is bounded at
+  5s (previously 30s) — the one remaining synchronous probe on the
+  auto notebook-open path is now short, cached, and documented.
 
 ### Changed
 
