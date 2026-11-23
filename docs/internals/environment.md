@@ -85,13 +85,6 @@ when a filepath is given (global last-good wins across buffers; the Molten
 rhost uses the global). Tests must not leak `VIRTUAL_ENV` into this path
 (test/ENVIRONMENT_PLAN.md).
 
-## Legacy parallel API — utils.lua
-
-`utils.detect_package_manager` (utils.lua:56) is an older, simpler
-detector (venv uv → system uv → venv pip → pip). **`python.lua` does NOT
-use it**; prefer the python.lua functions for new work and don't "unify"
-them casually — their semantics differ (utils checks for `venv/bin/uv`).
-
 ## Invariants
 
 - Every subprocess path from this module passes argv **lists** through

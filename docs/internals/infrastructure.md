@@ -78,8 +78,7 @@ in `protected_call`; library code uses notifications module.
   timeout msg) and `system_with_timeout` (blocking with uv-level timeout,
   default 30s; since v0.4.0 accepts `{ stdin, cwd, env }` options and
   surfaces stderr when stdout is empty on failure).
-- Path helpers: `ensure_venv_in_path` (line 42, prepends venv/bin to
-  `vim.env.PATH` once — process-global mutation), `better_select` (line 80,
+- Path helpers: `better_select` (line 80,
   vim.ui.select + numeric fallback), `safe_file_read/write` (lines 327/351,
   pcall + guaranteed close), `check_python_import` (line 434, validates
   module name against `^[%w_%.]+$` before shelling out),
