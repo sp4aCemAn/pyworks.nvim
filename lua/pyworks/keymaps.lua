@@ -43,7 +43,7 @@ local function debug_log(msg)
 	end
 end
 
--- Cache for Molten namespace ID (invalidated on buffer change to handle namespace recreation)
+-- Get the Molten namespace ID for cell output markers.
 --
 -- IMPORTANT: Molten creates multiple namespaces with similar names:
 --   - "molten-extmarks": Contains cell output markers (Out[N]: ✓ Done) - THIS IS WHAT WE NEED
@@ -57,35 +57,13 @@ end
 --
 -- Bug history: Prior to commit 91adb5c, we used pattern `name:match("^molten")` which
 -- sometimes matched the wrong namespace, causing 30-second timeouts on every cell.
-local molten_ns_cache = nil
-
--- Invalidate namespace cache (called on buffer switch to handle Molten restart)
-local function invalidate_molten_ns_cache()
-	molten_ns_cache = nil
-end
-
--- Set up cache invalidation on buffer changes
--- IMPORTANT: Skip invalidation during notebook reload to prevent contributing
--- to the autocmd cascade that causes E132 maxfuncdepth errors with MoltenTick
-local ns_cache_augroup = vim.api.nvim_create_augroup("PyworksMoltenNsCache", { clear = true })
-vim.api.nvim_create_autocmd("BufEnter", {
-	group = ns_cache_augroup,
-	pattern = { "*.py", "*.ipynb" },
-	callback = function()
-		-- Skip cache invalidation during notebook reload operations
-		-- This prevents adding to the call stack during reload cascades
-		local ok, guard = pcall(require, "pyworks.core.recursion_guard")
-		if ok and guard.is_reloading() then
-			if vim.g.pyworks_debug then
-				debug_log("BufEnter: skipping cache invalidation (reload in progress)")
-			end
-			return
-		end
-		invalidate_molten_ns_cache()
-	end,
-	desc = "Pyworks: Invalidate Molten namespace cache on buffer switch",
-})
-
+--
+-- The lookup is a single nvim_get_namespaces() API call and is re-done on
+-- every use: Molten restarts can recreate namespaces with new IDs, and
+-- caching the scalar bought nothing (v0.4.1 removed the write-only
+-- molten_ns_cache state and its invalidation autocmd).
+--
+-- @return number|nil The namespace ID, or nil if molten-extmarks not found
 -- Concatenate virtual text parts into a single string.
 -- Called every 150ms during cell-completion polling; uses table.concat
 -- to avoid O(n^2) string-builder allocations on large extmark groups.
@@ -97,27 +75,14 @@ local function concat_virt_text(virt_text)
 	return table.concat(parts)
 end
 
--- Get Molten extmarks namespace ID (cached scalar)
---
--- CRITICAL: Must match "molten-extmarks" EXACTLY - this is where Out[N] markers appear.
--- DO NOT use pattern matching like name:match("^molten") - see comment above molten_ns_cache.
---
--- The "cache" is honest now: nvim_get_namespaces() is one API call either
--- way, so the cached path just avoids re-assigning; staleness is detected
--- by verifying the cached ID maps back to "molten-extmarks" in the SAME
--- table (Molten restarts can recreate namespaces with new IDs).
---
--- @return number|nil The namespace ID, or nil if molten-extmarks not found
 local function get_molten_namespace()
 	local namespaces = vim.api.nvim_get_namespaces()
 
 	local id = namespaces["molten-extmarks"]
 	if id == nil then
 		debug_log("get_molten_namespace: NOT FOUND (molten-extmarks)")
-		molten_ns_cache = nil
 		return nil
 	end
-	molten_ns_cache = id
 	debug_log(string.format("get_molten_namespace: id=%d", id))
 	return id
 end
@@ -830,6 +795,5 @@ M._is_markdown_cell = is_markdown_cell
 M._wait_for_cell_completion = wait_for_cell_completion
 M._debug_dump_extmarks = debug_dump_extmarks
 M._get_molten_namespace = get_molten_namespace
-M._invalidate_molten_ns_cache = invalidate_molten_ns_cache
 
 return M

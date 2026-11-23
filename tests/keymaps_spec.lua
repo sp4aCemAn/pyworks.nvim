@@ -114,9 +114,6 @@ describe("keymaps", function()
 	-- See commit 91adb5c for the fix
 	describe("_get_molten_namespace", function()
 		it("should return nil when no molten namespaces exist", function()
-			-- Invalidate cache first
-			keymaps._invalidate_molten_ns_cache()
-
 			local result = keymaps._get_molten_namespace()
 
 			-- Without Molten running, should return nil
@@ -125,9 +122,6 @@ describe("keymaps", function()
 		end)
 
 		it("should find molten-extmarks namespace specifically", function()
-			-- Invalidate cache to ensure fresh lookup
-			keymaps._invalidate_molten_ns_cache()
-
 			-- Create namespaces that simulate Molten's namespace structure
 			-- CRITICAL: molten-highlights is created FIRST to test iteration order doesn't matter
 			-- luacheck: ignore highlights_ns (intentionally unused - we're testing it's NOT selected)
@@ -144,8 +138,6 @@ describe("keymaps", function()
 		end)
 
 		it("should NOT match molten-highlights when looking for output markers", function()
-			keymaps._invalidate_molten_ns_cache()
-
 			-- Only create molten-highlights (simulating partial Molten state)
 			-- luacheck: ignore highlights_ns (intentionally unused - verifying it's NOT selected)
 			local highlights_ns = vim.api.nvim_create_namespace("molten-highlights")
@@ -170,35 +162,17 @@ describe("keymaps", function()
 			end
 		end)
 
-		it("should cache the namespace ID after first lookup", function()
-			keymaps._invalidate_molten_ns_cache()
-
-			-- Ensure molten-extmarks exists
+		it("should return a stable namespace ID across repeated lookups", function()
+			-- The v0.4.1 cleanup removed the scalar ns cache (it was
+			-- write-only); the lookup re-queries nvim_get_namespaces() every
+			-- call. What consumers need is stability, so assert that.
 			local extmarks_ns = vim.api.nvim_create_namespace("molten-extmarks")
 
-			-- First call - should find and cache
 			local first_result = keymaps._get_molten_namespace()
-
-			-- Second call - should use cache
 			local second_result = keymaps._get_molten_namespace()
 
 			assert.equals(first_result, second_result)
 			assert.equals(extmarks_ns, first_result)
-		end)
-
-		it("should invalidate cache when _invalidate_molten_ns_cache is called", function()
-			-- Ensure molten-extmarks exists and is cached
-			local extmarks_ns = vim.api.nvim_create_namespace("molten-extmarks")
-			local first_result = keymaps._get_molten_namespace()
-
-			-- Invalidate
-			keymaps._invalidate_molten_ns_cache()
-
-			-- Next call should do fresh lookup (we can't easily verify this without
-			-- checking internal state, but we verify the function still works)
-			local after_invalidate = keymaps._get_molten_namespace()
-
-			assert.equals(extmarks_ns, after_invalidate)
 		end)
 	end)
 
@@ -489,7 +463,6 @@ describe("keymaps", function()
 			end
 			stub_molten_eval()
 			vim.g._test_run_all_ns = vim.api.nvim_create_namespace("molten-extmarks")
-			keymaps._invalidate_molten_ns_cache()
 		end)
 
 		after_each(function()
@@ -511,7 +484,6 @@ describe("keymaps", function()
 			vim.api.nvim_buf_clear_namespace(test_bufnr, ns, 0, -1)
 			vim.g._test_run_all_eval = {}
 			vim.g._test_run_all_queue = {}
-			keymaps._invalidate_molten_ns_cache()
 			keymaps.setup_buffer_keymaps()
 
 			local callback
@@ -585,7 +557,6 @@ describe("keymaps", function()
 			vim.api.nvim_buf_clear_namespace(test_bufnr, ns, 0, -1)
 			vim.g._test_run_all_eval = {}
 			vim.g._test_run_all_queue = {}
-			keymaps._invalidate_molten_ns_cache()
 			keymaps.setup_buffer_keymaps()
 
 			local callback
@@ -631,7 +602,6 @@ describe("keymaps", function()
 			vim.api.nvim_buf_clear_namespace(test_bufnr, ns, 0, -1)
 			vim.g._test_run_all_eval = {}
 			vim.g._test_run_all_queue = {}
-			keymaps._invalidate_molten_ns_cache()
 			keymaps.setup_buffer_keymaps()
 
 			local callback

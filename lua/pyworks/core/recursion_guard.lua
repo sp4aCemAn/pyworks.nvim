@@ -3,7 +3,7 @@
 -- that could cascade back into more reload operations.
 --
 -- The problem: BufWinEnter -> reload_notebook_buffer -> :edit -> BufReadCmd ->
--- BufEnter -> invalidate_molten_ns_cache -> Meanwhile: MoltenTick (100ms) ->
+-- BufEnter handlers -> Meanwhile: MoltenTick (100ms) ->
 -- remote#define#request -> events loop back -> E132 maxfuncdepth error
 --
 -- Solution: global state tracking with debouncing and per-buffer locking
