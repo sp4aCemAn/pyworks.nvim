@@ -187,10 +187,8 @@ function M.configure(opts)
 	end
 end
 
--- User command to reset the guard if stuck
-vim.api.nvim_create_user_command("PyworksResetReloadGuard", function()
-	M.force_reset()
-	vim.notify("[pyworks] Reload guard reset", vim.log.levels.INFO)
-end, { desc = "Reset pyworks notebook reload guard (use if notebooks won't reload)" })
+-- NOTE: the PyworksResetReloadGuard user command registers in setup()
+-- (init.lua register_manual_commands), like every other command —
+-- requiring this module must stay side-effect free (v0.4.1 doctrine).
 
 return M

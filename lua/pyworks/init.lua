@@ -552,6 +552,14 @@ register_manual_commands = function()
 		desc = "Run Pyworks diagnostics to check environment setup",
 	})
 
+	-- Reset the notebook reload guard if a reload ever wedges (the guard
+	-- module itself registers nothing at require time — moved here from
+	-- recursion_guard.lua so no command side-effects on module load).
+	vim.api.nvim_create_user_command("PyworksResetReloadGuard", function()
+		require("pyworks.core.recursion_guard").force_reset()
+		vim.notify("[pyworks] Reload guard reset", vim.log.levels.INFO)
+	end, { desc = "Reset pyworks notebook reload guard (use if notebooks won't reload)" })
+
 	vim.api.nvim_create_user_command("PyworksHelp", function()
 		local ui = require("pyworks.ui")
 		local help = {

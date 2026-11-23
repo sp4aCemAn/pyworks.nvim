@@ -36,6 +36,7 @@ describe("integration", function()
 				"PyworksSync",
 				"PyworksStatus",
 				"PyworksDiagnostics",
+				"PyworksResetReloadGuard",
 				"PyworksHelp",
 				"PyworksAdd",
 				"PyworksRemove",
