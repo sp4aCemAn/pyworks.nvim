@@ -75,13 +75,54 @@ describe("utils", function()
 			vim.fn.delete(project2, "rf")
 		end)
 
-		it("should handle non-existent files gracefully", function()
-			local fake_file = "/nonexistent/path/to/file.py"
-			local project_dir, venv_path = utils.get_project_paths(fake_file)
+		it("should handle non-existent files gracefully (no cwd fallback)", function()
+			-- Hermeticity: pin cwd and env overrides, then assert a bad path
+			-- anchors at its own (would-be) directory — NOT at cwd. The old
+			-- cwd fallback let a bad filepath make cwd the project, which is
+			-- how a test once spawned a real .venv in the repo root.
+			local saved_cwd = vim.fn.getcwd()
+			local saved_virtual_env = vim.env.VIRTUAL_ENV
+			local saved_conda_prefix = vim.env.CONDA_PREFIX
 
-			-- Should fall back to cwd
-			assert.equals(vim.fn.getcwd(), project_dir)
-			assert.equals(vim.fn.getcwd() .. "/.venv", venv_path)
+			local scratch = vim.fn.tempname()
+			vim.fn.mkdir(scratch, "p")
+			vim.cmd("cd " .. vim.fn.fnameescape(scratch))
+			vim.env.VIRTUAL_ENV = nil
+			vim.env.CONDA_PREFIX = nil
+
+			local ok, project_dir, venv_path = pcall(utils.get_project_paths, "/nonexistent/path/to/file.py")
+
+			vim.cmd("cd " .. vim.fn.fnameescape(saved_cwd))
+			vim.env.VIRTUAL_ENV = saved_virtual_env
+			vim.env.CONDA_PREFIX = saved_conda_prefix
+			vim.fn.delete(scratch, "rf")
+
+			assert.is_true(ok, "get_project_paths must not error on a nonexistent path")
+			assert.is_not.equals(vim.fn.getcwd(), project_dir, "a bad path must not adopt cwd as its project")
+			assert.equals("/nonexistent/path/to", project_dir)
+			assert.equals("/nonexistent/path/to/.venv", venv_path)
+		end)
+
+		it("should anchor a DIRECTORY path at itself, not cwd", function()
+			local temp_project = vim.fn.tempname()
+			vim.fn.mkdir(temp_project, "p")
+			vim.fn.writefile({ "" }, temp_project .. "/pyproject.toml")
+
+			local saved_virtual_env = vim.env.VIRTUAL_ENV
+			local saved_conda_prefix = vim.env.CONDA_PREFIX
+			vim.env.VIRTUAL_ENV = nil
+			vim.env.CONDA_PREFIX = nil
+
+			local ok, project_dir, venv_path = pcall(utils.get_project_paths, temp_project)
+
+			vim.env.VIRTUAL_ENV = saved_virtual_env
+			vim.env.CONDA_PREFIX = saved_conda_prefix
+
+			assert.is_true(ok)
+			assert.equals(temp_project, project_dir, "a directory path must be its own project root")
+			assert.equals(temp_project .. "/.venv", venv_path)
+
+			vim.fn.delete(temp_project, "rf")
 		end)
 	end)
 

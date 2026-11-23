@@ -2,7 +2,7 @@ local M = {}
 
 -- Cache for project path lookups (simple internal cache)
 local cache = {
-	cwd = nil,
+	last_key = nil,
 	project_dir = nil,
 	venv_path = nil,
 	last_cwd_check = nil,
@@ -109,14 +109,24 @@ function M.get_project_paths(filepath)
 			abs_filepath = vim.fn.fnamemodify(filepath, ":p")
 		end
 
-		-- Validate the path exists
-		if vim.fn.filereadable(abs_filepath) ~= 1 then
-			-- If file doesn't exist, use cwd as base
-			return vim.fn.getcwd(), vim.fn.getcwd() .. "/.venv"
+		-- Anchor the project-root walk at the GIVEN path, never at cwd: a
+		-- bad filepath must not silently turn the current directory into
+		-- the project (that bug once spawned a real .venv in the repo root
+		-- during test runs).
+		local anchor
+		if vim.fn.isdirectory(abs_filepath) == 1 then
+			-- A directory anchors at ITSELF: its own markers (pyproject.toml,
+			-- .venv, ...) identify its project root.
+			anchor = abs_filepath
+		else
+			-- A readable file anchors at its parent; a nonexistent path
+			-- anchors at its would-be parent — find_project_root's walk-up
+			-- and fallbacks resolve it without inventing a cwd project.
+			anchor = vim.fn.fnamemodify(abs_filepath, ":h")
 		end
 
 		-- SMART LOGIC: Find the project root by walking up the directory tree
-		project_dir = M.find_project_root(vim.fn.fnamemodify(abs_filepath, ":h"))
+		project_dir = M.find_project_root(anchor)
 	else
 		-- When no file is specified, use current working directory
 		project_dir = vim.fn.getcwd()
@@ -127,11 +137,11 @@ function M.get_project_paths(filepath)
 
 	-- Cache for 5 seconds to avoid repeated calls
 	local now = vim.uv.hrtime()
-	if cache.cwd == cache_key and cache.last_cwd_check and (now - cache.last_cwd_check) < 5e9 then
+	if cache.last_key == cache_key and cache.last_cwd_check and (now - cache.last_cwd_check) < 5e9 then
 		return cache.project_dir, cache.venv_path
 	end
 
-	cache.cwd = cache_key
+	cache.last_key = cache_key
 	cache.project_dir = project_dir
 	local local_venv = project_dir .. "/.venv"
 	cache.venv_path = local_venv
