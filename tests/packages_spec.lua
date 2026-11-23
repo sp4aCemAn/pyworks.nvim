@@ -153,6 +153,15 @@ describe("packages", function()
 			assert.is_false(packages.is_stdlib("pandas", "python"))
 			assert.is_false(packages.is_stdlib("requests", "python"))
 		end)
+
+		it("recognizes GUI and WSGI stdlib modules (v0.4.1 gap fix)", function()
+			-- These were missing: `import tkinter` suggested installing the
+			-- PyPI placeholder "tkinter" package (same false-suggestion class
+			-- as the "comment" import bug fixed in v0.4.0).
+			assert.is_true(packages.is_stdlib("tkinter", "python"))
+			assert.is_true(packages.is_stdlib("turtle", "python"))
+			assert.is_true(packages.is_stdlib("wsgiref", "python"))
+		end)
 	end)
 
 	describe("is_custom_package", function()

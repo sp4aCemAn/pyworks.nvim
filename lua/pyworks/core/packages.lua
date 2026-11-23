@@ -482,6 +482,7 @@ local python_stdlib = {
 	socket = true,
 	http = true,
 	urllib = true,
+	wsgiref = true, -- WSGI framework (stdlib; was missing and PyPI has a stub)
 	email = true,
 	html = true,
 	xml = true,
@@ -549,6 +550,11 @@ local python_stdlib = {
 	getopt = true,
 	getpass = true,
 	curses = true,
+	-- GUI (v0.4.1: tkinter/turtle were missing, so `import tkinter`
+	-- suggested installing PyPI's placeholder "tkinter" stub — the same
+	-- false-suggestion class as the fixed "comment" import bug)
+	tkinter = true,
+	turtle = true,
 	-- Introspection & debugging
 	inspect = true,
 	traceback = true,
