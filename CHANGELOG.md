@@ -26,6 +26,17 @@ All notable changes to pyworks.nvim will be documented in this file.
   inside the repo (green in the read-only container, red elsewhere —
   both were "correct").
 
+### Changed
+
+- **Project detection no longer falls back to cwd for bad
+  filepaths** (`utils.get_project_paths`): a directory path anchors at
+  itself, a file or nonexistent path at its own (would-be) directory;
+  cwd is the project only when no path is given. Previously an
+  unreadable path silently made cwd the project, so a bad filepath
+  could cause a venv to be created in an unrelated directory. The
+  bad-path return also now honors `VIRTUAL_ENV`/`CONDA_PREFIX` like
+  every other path.
+
 ## [0.4.0] - 2026-11-16
 
 Full code-review remediation release: data-integrity fixes (atomic notebook
