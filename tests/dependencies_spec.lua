@@ -12,7 +12,15 @@ describe("dependencies", function()
 
 	-- Backend detection reads env vars at call time; pin the ones the
 	-- function consults so the host terminal cannot leak into results.
-	local ENV_KEYS = { "KITTY_WINDOW_ID", "WEZTERM_PANE", "ITERM_SESSION_ID", "GHOSTTY_RESOURCES_DIR", "DISPLAY", "TMUX", "TERM_PROGRAM" }
+	local ENV_KEYS = {
+		"KITTY_WINDOW_ID",
+		"WEZTERM_PANE",
+		"ITERM_SESSION_ID",
+		"GHOSTTY_RESOURCES_DIR",
+		"DISPLAY",
+		"TMUX",
+		"TERM_PROGRAM",
+	}
 	local saved_env = {}
 
 	local function pin_env(t)
