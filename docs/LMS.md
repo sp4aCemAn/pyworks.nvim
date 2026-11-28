@@ -148,7 +148,15 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
 
 ## Active threads / open issues
 
-1. **KNOWN-UPSTREAM (red e2e steps)**: vanilla Molten receives only the
+1. **OPEN: inline graph bugs (2026-11-27, post-image-fix)**: plots
+   render but (a) overlap buffer text and (b) persist across tmux
+   window switches. Runtime confirmed at 7b50314 (no-stomp live, user
+   opts correct) — bugs are deeper in molten/image.nvim behavior.
+   Full debug state, environment topology, and leads:
+   `notes/HANDOFF_IMAGE_BUGS.md` (untracked handoff doc — read it
+   FIRST for this thread). Immediate leads: image.nvim
+   with_virtual_padding extmark inspection; tmux `focus-events on`.
+2. **KNOWN-UPSTREAM (red e2e steps)**: vanilla Molten receives only the
    first 2–3 iopub messages inside a headless pynvim host; `stream` output
    never arrives. Repro + elimination matrix (ipykernel 6/7, pyzmq 26/27,
    kernel venv contents all exonerated; standalone jupyter_client works) in
