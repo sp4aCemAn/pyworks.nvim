@@ -242,8 +242,10 @@ function M.create_venv(filepath)
 
 	local project_dir, venv_path = utils.get_project_paths(filepath)
 
-	-- First check if uv is available globally
-	local use_uv = vim.fn.executable("uv") == 1 -- Check for uv regardless of config
+	-- Honor config.use_uv (the option was previously ignored here, so a user
+	-- setting use_uv=false still got uv venvs). Fall back to pip's venv module
+	-- when uv is disabled or not installed.
+	local use_uv = config.use_uv and vim.fn.executable("uv") == 1
 
 	local cmd
 	if use_uv then
@@ -333,6 +335,20 @@ function M.install_essentials(filepath)
 				notifications.notify_error("pip not found in virtual environment")
 				return
 			end
+		end
+
+		-- Doctrine: every exec path sits behind the charset validator, even for
+		-- config.essentials (a typo'd pip option like "index-url" must not reach
+		-- pip as an argument). content-derived names are filtered upstream, but
+		-- this closes the user-config surface too.
+		local valid_essentials, invalid_essentials = get_packages().validate_package_names(missing_essentials)
+		if #invalid_essentials > 0 then
+			notifications.notify_error("Rejected invalid essential(s): " .. table.concat(invalid_essentials, ", "))
+		end
+		missing_essentials = valid_essentials
+		if #missing_essentials == 0 then
+			state.set(install_key, nil)
+			return
 		end
 
 		local cmd = build_pip_command("install", missing_essentials, filepath)
