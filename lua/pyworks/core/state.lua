@@ -161,13 +161,13 @@ end
 
 -- Track environment status
 function M.set_env_status(language, status)
-	set_state("env_" .. language, status)
-	set_state("env_" .. language .. "_time", os.time())
+	set_state(M.KEYS.ENV .. language, status)
+	set_state(M.KEYS.ENV .. language .. "_time", os.time())
 end
 
 -- Track package installation
 function M.mark_package_installed(language, package)
-	local key = "installed_" .. language
+	local key = M.KEYS.INSTALLED .. language
 	local installed = state[key] or {}
 	installed[package] = os.time()
 	set_state(key, installed)
@@ -175,11 +175,11 @@ end
 
 -- Track last check times
 function M.set_last_check(check_type, language)
-	set_state("last_check_" .. check_type .. "_" .. language, os.time())
+	set_state(M.KEYS.LAST_CHECK .. check_type .. "_" .. language, os.time())
 end
 
 function M.get_last_check(check_type, language)
-	local key = "last_check_" .. check_type .. "_" .. language
+	local key = M.KEYS.LAST_CHECK .. check_type .. "_" .. language
 	return state[key]
 end
 
