@@ -191,6 +191,7 @@ end
 
 -- Auto-configure external dependencies with proven settings
 function M.configure_dependencies(opts)
+	vim.validate({ opts = { opts, "table", true } })
 	opts = opts or {}
 
 	-- Configure Molten with optimal settings (only if molten is available)
@@ -302,6 +303,7 @@ end
 
 -- Setup function
 function M.setup(opts)
+	vim.validate({ opts = { opts, "table", true } })
 	opts = opts or {} -- Default to empty table if called without arguments
 
 	-- Prevent multiple setup calls
@@ -662,6 +664,7 @@ end
 
 -- Export configuration for other modules
 function M.get_config()
+	vim.validate({})
 	return config
 end
 

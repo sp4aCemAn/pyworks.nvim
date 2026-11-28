@@ -145,6 +145,7 @@ end
 local wrapped_clients = setmetatable({}, { __mode = "k" })
 
 function M.install()
+	vim.validate({})
 	if installed then
 		return false
 	end
@@ -190,6 +191,7 @@ function M.attach_client(client)
 end
 
 function M.uninstall()
+	vim.validate({})
 	if not installed then
 		return false
 	end
