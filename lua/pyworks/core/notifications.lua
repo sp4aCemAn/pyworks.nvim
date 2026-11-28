@@ -72,6 +72,11 @@ end
 
 -- Main notification function
 function M.notify(message, level, options)
+	vim.validate({
+		message = { message, "string" },
+		level = { level, "number", true },
+		options = { options, "table", true },
+	})
 	options = options or {}
 	level = level or vim.log.levels.INFO
 
@@ -122,6 +127,11 @@ end
 local progress_handles = {}
 
 function M.progress_start(id, title, message)
+	vim.validate({
+		id = { id, "string" },
+		title = { title, "string" },
+		message = { message, "string", true },
+	})
 	if not config.show_progress then
 		return
 	end
@@ -145,6 +155,11 @@ end
 -- Update an in-progress fidget/notify progress (UNWIRED: only progress_start and
 -- progress_finish have callers today; kept for callers that want live progress.)
 function M.progress_update(id, message, percentage)
+	vim.validate({
+		id = { id, "string" },
+		message = { message, "string" },
+		percentage = { percentage, "number" },
+	})
 	if not config.show_progress then
 		return
 	end
@@ -159,6 +174,10 @@ function M.progress_update(id, message, percentage)
 end
 
 function M.progress_finish(id, message)
+	vim.validate({
+		id = { id, "string" },
+		message = { message, "string", true },
+	})
 	if not config.show_progress then
 		return
 	end
@@ -179,6 +198,11 @@ end
 -- notify_first_time is UNWIRED (notify_environment_ready hand-rolls the same
 -- is_first_time/mark_initialized dance) — a consolidation candidate, not dead.
 function M.notify_first_time(context, message, level)
+	vim.validate({
+		context = { context, "string" },
+		message = { message, "string" },
+		level = { level, "number", true },
+	})
 	if is_first_time(context) then
 		M.notify(message, level, { first_time = true })
 		mark_initialized(context)
@@ -186,6 +210,10 @@ function M.notify_first_time(context, message, level)
 end
 
 function M.notify_missing_packages(packages, language)
+	vim.validate({
+		packages = { packages, "table" },
+		language = { language, "string" },
+	})
 	if #packages == 0 then
 		return
 	end
@@ -206,6 +234,7 @@ function M.notify_missing_packages(packages, language)
 end
 
 function M.notify_environment_ready(language)
+	vim.validate({ language = { language, "string" } })
 	local context = language .. "_env"
 	if is_first_time(context) then
 		M.notify(
@@ -218,34 +247,44 @@ function M.notify_environment_ready(language)
 end
 
 function M.notify_package_installed(package, language)
+	vim.validate({
+		package = { package, "string" },
+		language = { language, "string" },
+	})
 	M.notify(string.format("[%s] Installed: %s", language, package), vim.log.levels.INFO, { progress = true })
 end
 
 function M.notify_error(message)
+	vim.validate({ message = { message, "string" } })
 	M.notify(message, vim.log.levels.ERROR, { error = true })
 end
 
 -- Configure the notification system
 function M.configure(opts)
+	vim.validate({ opts = { opts, "table", true } })
 	config = vim.tbl_deep_extend("force", config, opts or {})
 end
 
 -- Get current configuration
 function M.get_config()
+	vim.validate({})
 	return config
 end
 
 -- Clear notification history
 function M.clear_history()
+	vim.validate({})
 	notification_history = {}
 end
 
 -- Debug helpers
 function M.set_debug(enabled)
+	vim.validate({ enabled = { enabled, "boolean" } })
 	config.debug_mode = enabled
 end
 
 function M.get_history()
+	vim.validate({})
 	return notification_history
 end
 
