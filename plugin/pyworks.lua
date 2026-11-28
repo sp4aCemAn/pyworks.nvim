@@ -27,10 +27,8 @@ vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile" }, {
 		-- Use the full path for project detection
 		local check_path = full_path ~= "" and full_path or ev.file
 
-		-- Debug: Show that autocmd fired
-		if vim.g.pyworks_debug then
-			vim.notify("[Pyworks] File opened: " .. check_path, vim.log.levels.DEBUG)
-		end
+		-- Debug: Show that autocmd fired (unified switch + prefix via notifications)
+		require("pyworks.core.notifications").debug("File opened: " .. check_path)
 
 		-- Use defer_fn for non-blocking operation
 		vim.defer_fn(function()
@@ -107,13 +105,12 @@ vim.api.nvim_create_autocmd("FileType", {
 				local project_type = utils.detect_project_type(project_dir)
 				local venv_rel = vim.fn.fnamemodify(venv_path, ":~:.")
 
-				vim.notify(
-					string.format("[Error] %s notebook not converted: jupytext missing", project_type),
-					vim.log.levels.ERROR
-				)
-				vim.notify(
-					string.format("[Hint] Run :PyworksSetup to create venv at: %s", venv_rel),
-					vim.log.levels.INFO
+				local notifications = require("pyworks.core.notifications")
+				notifications.notify_error(string.format("%s notebook not converted: jupytext missing", project_type))
+				notifications.notify(
+					string.format("Run :PyworksSetup to create a venv at: %s", venv_rel),
+					vim.log.levels.INFO,
+					{ action_required = true }
 				)
 				return
 			end
@@ -162,12 +159,11 @@ local function reload_notebook_buffer(filepath, opts)
 
 	-- Use recursion guard to prevent infinite loops
 	local guard = require("pyworks.core.recursion_guard")
+	local notifications = require("pyworks.core.notifications")
 
 	-- Check if reload is safe (not already in progress, not debounced)
 	if not guard.can_reload(bufnr) then
-		if vim.g.pyworks_debug then
-			vim.notify("[pyworks] Reload blocked by recursion guard: " .. filepath, vim.log.levels.DEBUG)
-		end
+		notifications.debug("Reload blocked by recursion guard: " .. filepath)
 		return false
 	end
 
@@ -175,7 +171,11 @@ local function reload_notebook_buffer(filepath, opts)
 	-- anyway — surface the actionable escape instead. force (command bang)
 	-- opts in to discarding.
 	if vim.bo[bufnr].modified and not opts.force then
-		vim.notify("Notebook buffer has unsaved edits; save or use :PyworksReloadNotebook!", vim.log.levels.WARN)
+		notifications.notify(
+			"Notebook buffer has unsaved edits; save or use :PyworksReloadNotebook!",
+			vim.log.levels.WARN,
+			{ action_required = true }
+		)
 		return false
 	end
 
@@ -217,7 +217,7 @@ local function reload_notebook_buffer(filepath, opts)
 	release()
 
 	if not success then
-		vim.notify("[pyworks] Reload error: " .. tostring(result), vim.log.levels.ERROR)
+		notifications.notify_error("Reload error: " .. tostring(result))
 		return false
 	end
 
@@ -279,9 +279,7 @@ vim.api.nvim_create_autocmd("SessionLoadPost", {
 		vim.defer_fn(function()
 			-- Check if a reload is already in progress (from another source)
 			if guard.is_reloading() then
-				if vim.g.pyworks_debug then
-					vim.notify("[pyworks] SessionLoadPost skipped: reload in progress", vim.log.levels.DEBUG)
-				end
+				require("pyworks.core.notifications").debug("SessionLoadPost skipped: reload in progress")
 				return
 			end
 
@@ -346,9 +344,7 @@ vim.api.nvim_create_autocmd("BufWinEnter", {
 		-- This prevents cascading reloads that cause E132 maxfuncdepth errors
 		local guard = require("pyworks.core.recursion_guard")
 		if guard.is_reloading() then
-			if vim.g.pyworks_debug then
-				vim.notify("[pyworks] BufWinEnter skipped: reload in progress", vim.log.levels.DEBUG)
-			end
+			require("pyworks.core.notifications").debug("BufWinEnter skipped: reload in progress")
 			return
 		end
 
@@ -382,9 +378,10 @@ vim.api.nvim_create_autocmd("BufWinEnter", {
 					pcall(vim.api.nvim_buf_del_var, ev.buf, "pyworks_notebook_processing")
 					vim.defer_fn(function()
 						if vim.api.nvim_buf_is_valid(ev.buf) and guard.is_reloading() then
-							vim.notify(
-								"[pyworks] Notebook reload still busy; run :PyworksReloadNotebook to retry conversion",
-								vim.log.levels.WARN
+							require("pyworks.core.notifications").notify(
+								"Notebook reload still busy; run :PyworksReloadNotebook to retry conversion",
+								vim.log.levels.WARN,
+								{ action_required = true }
 							)
 						end
 					end, 1500)
