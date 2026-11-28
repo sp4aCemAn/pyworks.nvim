@@ -1,10 +1,10 @@
 -- Example setup for LazyVim users
 -- Place this in ~/.config/nvim/lua/plugins/pyworks-setup.lua
--- Dependencies (jeryldev/molten-nvim, jeryldev/image.nvim) are installed automatically via lazy.lua
+-- Dependencies (benlubas/molten-nvim, 3rd/image.nvim) are installed automatically via lazy.lua
 
 return {
   {
-    "jeryldev/pyworks.nvim",
+    "sp4aCemAn/pyworks.nvim",
     config = function()
       require("pyworks").setup({
         -- Pyworks auto-configures everything with proven settings!

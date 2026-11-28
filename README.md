@@ -34,7 +34,7 @@ Create `~/.config/nvim/lua/plugins/pyworks.lua`:
 ```lua
 return {
   {
-    "jeryldev/pyworks.nvim",
+    "sp4aCemAn/pyworks.nvim",
     config = function()
       require("pyworks").setup()  -- See Configuration section for options
     end,
