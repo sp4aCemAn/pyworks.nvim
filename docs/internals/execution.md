@@ -106,12 +106,35 @@ model. Float windows: `create_floating_window` (line 351) —
 ## Molten dependency surface
 
 `dependencies.lua` detects the image backend (line 10: kitty/ghostty/
-wezterm/iterm→kitty protocol, X11→ueberzug, tmux/unknown→kitty+warning)
-and drives Molten's remote-plugin registration (`register_molten` line 214
+wezterm → kitty protocol; iTerm2 does NOT speak it (supported=false +
+honest message, v0.4.1); X11→ueberzug, tmux/unknown→kitty+warning)
+and drives Molten's remote-plugin registration (`register_molten`
 → `UpdateRemotePlugins` once per session, requires pynvim in
 `g:python3_host_prog`). Molten is a *remote* plugin: its
 `exists(":MoltenInit")` check (not a Lua require) is the availability test
 everywhere.
+
+**The registration chain (debugged live 2026-11-22 — every step failed
+independently once):**
+
+1. pynvim importable by the python **host** interpreter. pyworks installs
+   pynvim only into PROJECT venvs — never into `python3_host_prog` — so a
+   host without pynvim cannot register anything, and the gap is invisible
+   until a `:MoltenInit` fails.
+2. `:UpdateRemotePlugins` scans **runtimepath** and writes the manifest
+   (`~/.local/share/nvim/rplugin.vim`). lazy.nvim keeps ft-gated plugins
+   OFF rtp until first load, so an ft-gated molten is invisible to the
+   scan; force-load it first (`lazy.load({plugins={"molten-nvim"}})`).
+   A build step (`build = ":UpdateRemotePlugins"`) that ran while pynvim
+   was missing silently produces an EMPTY manifest and nothing re-runs it.
+3. RESTART — manifest commands exist only after startup loads it.
+
+`register_molten` reports step-1 failures with the actual fix (install
+pynvim into the host, then `:UpdateRemotePlugins`, restart) — never
+"run :Lazy sync", which cannot install a pip package. The attempt flag
+latches only on success, so installing pynvim mid-session is picked up
+on the next check; a repeat call in-session returns success (in-flight),
+not a spurious failure.
 
 ## Invariants
 

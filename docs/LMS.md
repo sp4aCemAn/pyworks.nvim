@@ -18,8 +18,9 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
 ## Current state (2026-11-22)
 
 - **`linux-fixes` branch COMPLETE** (local, on top of lspcleanup@4403642,
-  20 commits): full remediation of the 2026-11-22 re-review findings
-  (F1–F17). Highlights: pip option-lookalike denylist layer in
+  25 commits): full remediation of the 2026-11-22 re-review findings
+  (F1–F17) + the 2026-11-22 Molten-registration debug session. Highlights:
+  pip option-lookalike denylist layer in
   `validate_package_names` (charset-valid names like `extra-index-url`
   now rejected); `get_project_paths` anchors at the GIVEN path (never
   cwd-fallback for bad paths — that bug spawned a real `.venv` in the
@@ -38,9 +39,21 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
   eviction honestly named FIFO; run_tests.sh summary reachable; detector
   kernel chain + auto_init_molten unit tests replace pendings;
   keymaps_spec assertion-free tests now assert.
-- Gates on the branch: full local suite 427 assertions ALL GREEN, exit 0,
-  repo-root stays clean (hermeticity guard green in-suite). stylua/selene
-  NOT installed on this host — CI lint job is the gate for those.
+- **Molten registration debug (2026-11-22, user-live)**: root cause was
+  the 3-step chain documented in execution.md ("The registration chain")
+  + the AGENTS.md gotcha — user's host python had no pynvim, rplugin.vim
+  was empty (build ran without pynvim), ft-gated molten was off rtp.
+  Fixed on BOTH sides: user's `options.lua` now points
+  `python3_host_prog` at `~/.virtualenvs/neovim/bin/python3` (3.12 venv
+  with pynvim 0.6 + jupyter_client; created via plain venv — host has NO
+  uv), moltin.lua ft gate widened to `{"scala","python"}`, manifest
+  regenerated after a `lazy.load` force-load; and pyworks'
+  `register_molten` now reports the pynvim blocker honestly, latches its
+  attempt flag only on success, and returns in-flight success on repeat
+  checks. `:MoltenInit` verified present in a fresh headless session.
+- Gates on the branch: full local suite ALL GREEN (exit 0, 427+ checks),
+  repo-root stays clean (hermeticity guard green in-suite), stylua 2.6.0
+  CLEAN via mason. selene still CI-only (not installed on this host).
 - The e2e 7/9 known-upstream baseline is untouched (no run-all/polling
   logic changed; create-notebook poll only).
 

@@ -18,6 +18,16 @@ All notable changes to pyworks.nvim will be documented in this file.
 
 ### Fixed
 
+- **Molten registration failures are reported honestly** (v0.4.1
+  dependency surface): "Molten registration failed" previously blamed
+  `:Lazy sync` for what is usually a missing `pynvim` in the python
+  **host** interpreter (`python3_host_prog`) — a pip problem Lazy
+  cannot fix. The notice now names the interpreter and the exact fix;
+  the once-per-session attempt flag latches only on success (a
+  mid-session pynvim install is picked up on the next check), and a
+  repeat check in the same session no longer reports a spurious
+  failure. `:Lazy sync` is suggested only when an actual plugin is
+  missing.
 - **Unit tests no longer depend on (or pollute) the host
   environment**: `python_security_spec` pins cwd/`VIRTUAL_ENV`/
   `CONDA_PREFIX` for the venv-nil-safety case, stubs `create_venv` and

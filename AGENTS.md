@@ -135,6 +135,14 @@ pattern if you touch either module.
 - Prefer `utils.system_with_timeout` / `utils.async_system_call` over raw
   `vim.system` in library code; always pass `text = true`. Environment
   probes are async since v0.4.0 — keep new probes callback-based.
+- **Molten registration chain (burned us 2026-11-22)**: pynvim must be
+  importable by the python HOST (`python3_host_prog`) — pyworks only
+  ever installs pynvim into project venvs, so a bare host silently
+  can't register remote plugins; `UpdateRemotePlugins` scans rtp and
+  lazy keeps ft-gated plugins OFF rtp until first load (force-load
+  before regenerating); `build = ":UpdateRemotePlugins"` that ran while
+  pynvim was missing left an EMPTY manifest that nothing re-runs. Full
+  chain + failure reporting: `docs/internals/execution.md`.
 - User commands belong in `setup()` or `plugin/pyworks.lua` (the v0.4.0
   hygiene sweep moved the module-load registrations into `setup()`;
   `integration_spec.lua` asserts the full expected command list).
