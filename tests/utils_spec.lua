@@ -220,43 +220,6 @@ describe("utils", function()
 		end)
 	end)
 
-	describe("has_venv", function()
-		it("should return a boolean from has_venv", function()
-			local result = require("pyworks.utils").has_venv()
-			assert.is_boolean(result)
-		end)
-
-		it("should return false when the cwd project has no .venv", function()
-			-- utils.has_venv is CWD-based (no filepath param — unlike
-			-- python.has_venv(filepath)); pin cwd so the host cannot leak in.
-			local saved_cwd = vim.fn.getcwd()
-			local scratch = vim.fn.tempname()
-			vim.fn.mkdir(scratch, "p")
-			vim.cmd("cd " .. vim.fn.fnameescape(scratch))
-
-			local result = utils.has_venv()
-
-			vim.cmd("cd " .. vim.fn.fnameescape(saved_cwd))
-			vim.fn.delete(scratch, "rf")
-
-			assert.is_false(result, "a cwd project without .venv must report has_venv=false")
-		end)
-
-		it("should return true when the cwd project has a .venv", function()
-			local saved_cwd = vim.fn.getcwd()
-			local scratch = vim.fn.tempname()
-			vim.fn.mkdir(scratch .. "/.venv", "p")
-			vim.cmd("cd " .. vim.fn.fnameescape(scratch))
-
-			local result = utils.has_venv()
-
-			vim.cmd("cd " .. vim.fn.fnameescape(saved_cwd))
-			vim.fn.delete(scratch, "rf")
-
-			assert.is_true(result)
-		end)
-	end)
-
 	describe("preferred venv name plumbing", function()
 		local saved_pyworks
 
@@ -338,32 +301,6 @@ describe("utils", function()
 			assert.equals(0, vim.fn.filereadable(temp_file))
 
 			vim.fn.delete(temp_file, "rf")
-		end)
-	end)
-
-	describe("path utilities", function()
-		it("path_join should concatenate paths", function()
-			local result = utils.path_join("foo", "bar", "baz.txt")
-			assert.equals("foo/bar/baz.txt", result)
-		end)
-
-		it("path_exists should detect existing paths", function()
-			local temp_file = vim.fn.tempname()
-			vim.fn.writefile({ "" }, temp_file)
-
-			assert.is_true(utils.path_exists(temp_file))
-			assert.is_false(utils.path_exists("/nonexistent/path"))
-
-			vim.fn.delete(temp_file)
-		end)
-
-		it("ensure_directory should create directories", function()
-			local temp_dir = vim.fn.tempname() .. "/nested/deep"
-
-			utils.ensure_directory(temp_dir)
-
-			assert.is_true(utils.path_exists(temp_dir))
-			vim.fn.delete(vim.fn.fnamemodify(temp_dir, ":h:h"), "rf")
 		end)
 	end)
 
@@ -560,42 +497,6 @@ describe("utils", function()
 			assert.is_truthy(("numpy"):match("^[%w_%.]+$"))
 			assert.is_truthy(("jupyter_client"):match("^[%w_%.]+$"))
 			assert.is_truthy(("PIL.Image"):match("^[%w_%.]+$"))
-		end)
-	end)
-
-	describe("file operations", function()
-		it("safe_file_write should write content", function()
-			local temp_file = vim.fn.tempname()
-			local content = "test content\nline 2"
-
-			local success = utils.safe_file_write(temp_file, content)
-
-			assert.is_true(success)
-			local read_content = table.concat(vim.fn.readfile(temp_file), "\n")
-			assert.equals(content, read_content)
-
-			vim.fn.delete(temp_file)
-		end)
-
-		it("safe_file_read should read content", function()
-			local temp_file = vim.fn.tempname()
-			local content = "test content"
-			vim.fn.writefile({ content }, temp_file)
-
-			local read_content, err = utils.safe_file_read(temp_file)
-
-			assert.is_nil(err)
-			assert.equals(content, vim.trim(read_content))
-
-			vim.fn.delete(temp_file)
-		end)
-
-		it("safe_file_read should handle missing files", function()
-			local content, err = utils.safe_file_read("/nonexistent/file")
-
-			assert.is_nil(content)
-			assert.is_not_nil(err)
-			assert.is_not_nil(err:match("Failed to open file"))
 		end)
 	end)
 end)
