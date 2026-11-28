@@ -94,7 +94,7 @@ TYPICAL WORKFLOW~
    - |<leader>jl| - Run current line (auto-initializes kernel on first use)
    - |<leader>jj| - Run cell and move to next (Shift+Enter in Jupyter)
 
-4. Create new cells: |<leader>ja| / jb / jma / jmb (above/below, code/markdown)
+4. Create new cells: |<leader>ja| / jb / jA / jB (above/below, code/markdown)
 
 5. Navigate:
    - |<leader>j]| - Next cell
@@ -127,7 +127,6 @@ CELL SELECTION & NAVIGATION~
 *<leader>j[*  Previous cell (Normal mode)
 *<leader>jg*  Go to cell N (prompt) (Normal mode)
 *<leader>jm*  Format markdown cell with notebooks.md_formatter (Normal mode)
-	(<leader>jfm kept as an alias; <leader>jf toggles folding instantly)
 
 OUTPUT MANAGEMENT~
 
@@ -137,8 +136,8 @@ CELL CREATION~
 
 *<leader>ja*   Insert code cell above
 *<leader>jb*   Insert code cell below
-*<leader>jma*  Insert markdown cell above
-*<leader>jmb*  Insert markdown cell below
+*<leader>jA*  Insert markdown cell above
+*<leader>jB*  Insert markdown cell below
 
 CELL OPERATIONS~
 
@@ -244,7 +243,7 @@ CELL OPERATIONS~
     (marker lines excluded) through notebooks.md_formatter (default:
     pandoc GFM roundtrip). Runs asynchronously; the buffer is only
     rewritten when the formatter exits 0. See |pyworks-troubleshooting|
-    for formatter-missing hints. Bound to <leader>jfm by default.
+    for formatter-missing hints. Bound to <leader>jm by default.
 
 PACKAGE MANAGEMENT~
 
@@ -329,6 +328,13 @@ All settings are optional. Here are the available options with their defaults:
       skip_jupytext = false,  -- Skip jupytext setup (set true if using jupytext.nvim)
       skip_image = false,     -- Skip image.nvim configuration
       skip_keymaps = false,   -- Skip keymap setup (define your own)
+
+      -- Remap any default binding by action id, or disable with false.
+      -- Defaults are prefix-free so none wait on 'timeoutlen'.
+      keymaps = {
+        -- run_line = "<localleader>l",   -- relocate
+        -- run_all = false,               -- disable
+      },
     })
 <
 
@@ -357,7 +363,7 @@ Q: :PyworksDiagnostics command not found
 A: Fixed in v0.4.0. The command is now registered during setup().
 
 Q: "No visual selection found" error
-A: Use |<leader>jc| to select cell, then |<leader>jr| while in visual mode
+A: Use |<leader>jv| to select cell, then |<leader>jr| while in visual mode
 
 Q: Jupytext command not found
 A: Pyworks adds .venv/bin to PATH automatically. Run |:PyworksSetup|

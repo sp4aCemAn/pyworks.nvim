@@ -21,6 +21,8 @@
 :PyworksStatus	pyworks.txt	/*:PyworksStatus*
 :PyworksSync	pyworks.txt	/*:PyworksSync*
 :PyworksToggleCellType	pyworks.txt	/*:PyworksToggleCellType*
+<leader>jA	pyworks.txt	/*<leader>jA*
+<leader>jB	pyworks.txt	/*<leader>jB*
 <leader>jC	pyworks.txt	/*<leader>jC*
 <leader>jE	pyworks.txt	/*<leader>jE*
 <leader>jJ	pyworks.txt	/*<leader>jJ*
@@ -38,8 +40,6 @@
 <leader>jk	pyworks.txt	/*<leader>jk*
 <leader>jl	pyworks.txt	/*<leader>jl*
 <leader>jm	pyworks.txt	/*<leader>jm*
-<leader>jma	pyworks.txt	/*<leader>jma*
-<leader>jmb	pyworks.txt	/*<leader>jmb*
 <leader>jn	pyworks.txt	/*<leader>jn*
 <leader>jr	pyworks.txt	/*<leader>jr*
 <leader>js	pyworks.txt	/*<leader>js*
