@@ -134,9 +134,11 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
    `test/env/e2e_smoke.lua` as repro. Also verify once in an interactive
    `shell` session (headless may be the differentiator). **7/9 is the
    baseline — any run-all/polling change must keep exactly that.**
-2. **Push + PR for `lspcleanup` AND `linux-fixes`** (stacked on it): all
-   local. No PRs/pushes until the user asks. Note `linux-fixes` was cut
-   from lspcleanup@4403642 — rebase or merge order matters.
+2. **`linux-fixes` PUSHED 2026-11-27** (`329958e..9137175`, fast-forward
+   onto the branch the user's lazy clone was pinned at). User runs
+   `:Lazy update pyworks.nvim` to pick up the lock fix + registration
+   fix in their runtime. lspcleanup commits are included in the branch
+   history; no PRs until the user asks.
 3. **Interactive eyeball of F6 concealment** on the user's real config:
    cursor motion through the hidden prefix & insert-boundary UX cannot be
    asserted automatically (spike finding #1c); tweak `concealcursor`/scope
