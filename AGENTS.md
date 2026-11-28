@@ -104,8 +104,10 @@ pattern if you touch either module.
 - **Molten namespace must match `"molten-extmarks"` exactly.** Never use a
   `^molten` prefix match: Lua table iteration order is nondeterministic and
   `molten-highlights` will sometimes win, causing 30s cell timeouts
-  (pre-91adb5c bug). The cache in `keymaps.lua` exists because this runs in
-  a 150ms polling loop.
+  (pre-91adb5c bug). The scalar cache was removed (v0.4.1): `keymaps.lua`
+  now indexes `nvim_get_namespaces()["molten-extmarks"]` directly each poll —
+  one cheap API call, staleness handled by re-resolving per call (no
+  invalidation autocmd).
 - **Any `:edit` of a notebook buffer must go through
   `core/recursion_guard`.** The reload chain
   (`BufWinEnter → :edit → BufReadCmd → MoltenTick`) deadlocks with E132

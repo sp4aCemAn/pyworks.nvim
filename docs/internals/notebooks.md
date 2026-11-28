@@ -154,8 +154,10 @@ on real (filetype=python) buffers — see docs/UX_MODEL_A_REFACTOR.md.
   unobservable headless without a real UI.
 
 Config: `notebooks = { lsp, md_formatter, md_conceal, md_fold_default }`
-(init.lua:63); `md_formatter` uses replace semantics on merge
-(init.lua:274) because `tbl_deep_extend` index-merges arrays.
+(init.lua:71); `md_formatter` is pinned explicitly (init.lua `setup()`) to
+guarantee a full argv replace — belt-and-suspenders for the swap-sensitive
+formatter, not a workaround: `vim.tbl_deep_extend` already REPLACES non-empty
+list values on all supported Neovim (0.10+); it never index-merged them.
 
 ## Invariants
 

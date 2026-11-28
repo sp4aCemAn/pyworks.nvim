@@ -1,7 +1,12 @@
 # Notebook UX foundation refactor — Model A ("Folded Notebook")
 
+> **STATUS: ARCHIVED / COMPLETE (2026-11-16).** F1–F6 all shipped. `cell_model.lua`
+> = F1, `percent_md.lua` = F2, cell consumers migrated = F3, notebook LSP routing =
+> F4, `markdown_hl.lua` removed = F5, `md_view.lua` = F6. Kept as the design record
+> (spike findings + doctrine); NOT a live brief. Current behavior: `docs/internals/`.
+
 Decided 2026-11-16 with the user. Execution unit = slices **F1–F6** below;
-this file + `docs/LMS.md` + `AGENTS.md` are the complete brief for a fresh
+this file + `docs/LMS.md` + `AGENTS.md` were the complete brief for a fresh
 session. Commits `7c06d73..20317e9` on branch `lspcleanup` were the interim
 silence/highlight/formatter work — parts of it are superseded here (F5).
 
