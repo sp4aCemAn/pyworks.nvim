@@ -12,6 +12,7 @@ function M.configure(opts)
 end
 
 function M.get_cell_pattern()
+	vim.validate({})
 	return "^" .. vim.pesc(config.cell_marker)
 end
 
@@ -47,6 +48,7 @@ end
 -- whitespace).
 -- Call-through to the canonical cell model (F3).
 function M.find_cell_boundaries()
+	vim.validate({})
 	local cell = require("pyworks.core.cell_model").cell_at(0)
 	if not cell or cell.start_line > cell.end_line then
 		return nil, nil
@@ -87,11 +89,13 @@ end
 -- True when the cursor is inside (or on the marker of) a markdown cell.
 -- Type comes from the cell model (F3) — no cursor-position marker search.
 function M.is_markdown_cell()
+	vim.validate({})
 	local cell = require("pyworks.core.cell_model").cell_at(0)
 	return cell ~= nil and cell.type == "markdown"
 end
 
 function M.next_cell()
+	vim.validate({})
 	local pattern = vim_search_pattern()
 	local next_marker = vim.fn.search(pattern, "nW")
 	if next_marker == 0 then
@@ -102,6 +106,7 @@ function M.next_cell()
 end
 
 function M.prev_cell()
+	vim.validate({})
 	local pattern = vim_search_pattern()
 	local current_marker = vim.fn.search(pattern, "bcnW")
 	if current_marker == 0 then
@@ -129,6 +134,7 @@ local function ensure_modifiable()
 end
 
 function M.insert_cell_above()
+	vim.validate({})
 	if not ensure_modifiable() then
 		return
 	end
@@ -145,6 +151,7 @@ function M.insert_cell_above()
 end
 
 function M.insert_cell_below()
+	vim.validate({})
 	if not ensure_modifiable() then
 		return
 	end
@@ -161,6 +168,7 @@ function M.insert_cell_below()
 end
 
 function M.insert_markdown_above()
+	vim.validate({})
 	if not ensure_modifiable() then
 		return
 	end
@@ -177,6 +185,7 @@ function M.insert_markdown_above()
 end
 
 function M.insert_markdown_below()
+	vim.validate({})
 	if not ensure_modifiable() then
 		return
 	end
@@ -193,6 +202,7 @@ function M.insert_markdown_below()
 end
 
 function M.toggle_cell_type()
+	vim.validate({})
 	if not ensure_modifiable() then
 		return
 	end
@@ -211,6 +221,7 @@ function M.toggle_cell_type()
 end
 
 function M.merge_cell_below()
+	vim.validate({})
 	if not ensure_modifiable() then
 		return false
 	end
@@ -224,6 +235,7 @@ function M.merge_cell_below()
 end
 
 function M.split_cell()
+	vim.validate({})
 	if not ensure_modifiable() then
 		return
 	end
