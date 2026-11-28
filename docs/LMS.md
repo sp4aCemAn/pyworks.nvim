@@ -5,7 +5,7 @@
 > sections BEFORE ending any session that changed something meaningful.
 > Keep it lean — prune stale entries, date everything, link don't inline.
 
-Last updated: 2026-11-22
+Last updated: 2026-11-28
 
 ## What this project is
 
@@ -15,7 +15,38 @@ jupytext CLI, cell execution through Molten + image.nvim. POSIX-only,
 Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
 `lua/pyworks/init.lua` (setup/commands). Full module map: `AGENTS.md`.
 
-## Current state (2026-11-22)
+## Current state (2026-11-28)
+
+- **Repo cleanup pass (2026-11-28, branch `linux-fixes`)** on top of the
+  remediation work. ~45 commits in P0–P4 slices, each fix+test, full suite
+  green, stylua+selene 0/0 (selene now installed locally). Highlights:
+  **9 real-bug fixes** (`:PyworksReloadNotebook!` bang, `:Lazy sync` shadowed
+  flag, create.lua notebook `:edit` guard, run-all Out[N] baseline sampled
+  after dispatch, `[markdown]`-in-title toggle mangling, per-project
+  jupytext cache key, md_view disable-path opt leak, state atomic-write
+  hardening, install_essentials validator bypass + `use_uv` honored);
+  **conservative dead-code sweep** (deleted `detect_notebook_language`,
+  4 unused `M._*` hooks, 10 dead `utils` helpers, `jupytext.configure_jupytext_nvim`,
+  4 no-writer cache TTLs + orphan `invalidate("venv_check")`; kept-and-annotated
+  the plausibly-useful unwired APIs with `UNWIRED` notes); **`vim.validate`
+  sweep** across notifications/detector/cell_engine/init/lsp/jupytext/ui/
+  packages/error_handler; **config-driven keymap schema** (`setup{ keymaps =
+  { <action_id> = lhs|false } }`, prefix-free defaults, jfm alias dropped,
+  insert-md → `jA`/`jB`); unified debug switch via `notifications.is_debug()`
+  (honors config OR `vim.g.pyworks_debug`) + `notifications.debug()`; corrected
+  the false `tbl_deep_extend` doctrine + AGENTS ns-cache claim; rebaselined
+  detection.md anchors; **hygiene**: owner `jeryldev→sp4aCemAn` in live install
+  snippets, untracked `notes_archive*.tar.gz`, deleted `lua51.yml`, CI runs on
+  the active branch + format-checks `plugin/`, XDG-isolated `minimal_init` +
+  honest hermeticity canary. New regression tests throughout (state_spec,
+  create_spec validate_filename, keymaps schema, etc.).
+- **Deferred (open threads below)**: version-label drift (0.4.0 vs ~30 "v0.4.1"
+  comments) awaits a release decision; detector current-buffer contamination on
+  path-driven flows; integration_spec de-dup vs dedicated specs; python.lua
+  async install/venv chain coverage; PR `linux-fixes → main` (push gated on the
+  user).
+
+## Prior state (2026-11-22)
 
 - **`linux-fixes` branch COMPLETE** (local, on top of lspcleanup@4403642,
   25 commits): full remediation of the 2026-11-22 re-review findings
@@ -87,11 +118,11 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
   track the dev repo and only gets fixes when the branch is PUSHED and
   lazy updates it (or the user points the spec at the dev path). Any
   "fixed but user still sees it" mismatch: check this first.
-- Gates on the branch: full local suite ALL GREEN (exit 0, 427+ checks),
-  repo-root stays clean (hermeticity guard green in-suite), stylua 2.6.0
-  CLEAN via mason. selene still CI-only (not installed on this host).
-- The e2e 7/9 known-upstream baseline is untouched (no run-all/polling
-  logic changed; create-notebook poll only).
+- Gates on the branch: full local suite ALL GREEN (exit 0, ~340 checks),
+  repo-root stays clean (hermeticity canary green; XDG now isolated in
+  minimal_init). stylua 2.6.0 CLEAN via mason incl. `plugin/`. **selene now
+  installed locally — 0 errors / 0 warnings** (deps:208 shadow + keymaps mixed-
+  table both fixed). e2e 7/9 known-upstream baseline untouched.
 
 ## Decisions (dated, with rationale pointers)
 
@@ -130,8 +161,8 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
   Never mount host `$HOME`. Rationale: `test/ENVIRONMENT_PLAN.md`.
 - **2026-11-15** — Deps move from `jeryldev/*` forks to upstream
   (`benlubas/molten-nvim`, `3rd/image.nvim`). The test env already uses
-  upstream. **`lazy.lua`, README install snippets, and doc/pyworks.txt
-  still reference the forks — pending.**
+  upstream. **DONE 2026-11-28**: lazy.lua, README/doc/examples install
+  snippets corrected to upstream + owner `sp4aCemAn` (CHANGELOG history left).
 - **2026-11-15** — Typosquat guard: content-derived package names are
   hard-blocked on auto-install paths (`is_typosquat`, normalized
   Levenshtein ≤2 vs curated `popular_packages`); `:PyworksAdd` warns but
@@ -164,21 +195,27 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
    `test/env/e2e_smoke.lua` as repro. Also verify once in an interactive
    `shell` session (headless may be the differentiator). **7/9 is the
    baseline — any run-all/polling change must keep exactly that.**
-2. **`linux-fixes` PUSHED 2026-11-27** (`329958e..9137175`, fast-forward
+3. **`linux-fixes` PUSHED 2026-11-27** (`329958e..9137175`, fast-forward
    onto the branch the user's lazy clone was pinned at). User runs
    `:Lazy update pyworks.nvim` to pick up the lock fix + registration
    fix in their runtime. lspcleanup commits are included in the branch
    history; no PRs until the user asks.
-3. **Interactive eyeball of F6 concealment** on the user's real config:
+4. **Interactive eyeball of F6 concealment** on the user's real config:
    cursor motion through the hidden prefix & insert-boundary UX cannot be
    asserted automatically (spike finding #1c); tweak `concealcursor`/scope
-   or flip `md_conceal` default based on that report.
-4. **Warm cache before container runs on a cold sandbox** (`warm` is the
+   or flip `md_conceal` default based on that report. NOTE: 2026-11-28 cleanup
+   made all `<leader>j*` bindings remappable via `setup{ keymaps = {...} }`.
+5. **Warm cache before container runs on a cold sandbox** (`warm` is the
    only network-privileged step). Never mount host `$HOME`.
-5. **Container re-run of the suite recommended** after linux-fixes: the
-   unit suite is green locally (host nvim), but CI runs the 4-way matrix —
-   push/PR will exercise stylua+selene for the first time on these 20
-   commits (neither tool is installed on this host).
+6. **Container re-run + CI exercise recommended** after the 2026-11-28 cleanup:
+   suite is green locally (host nvim + local selene/stylua), but the 4-way
+   matrix (push/PR) is the final gate. `linux-fixes` added to CI push triggers.
+7. **OPEN (cleanup deferred)**: version-label drift — `pyproject/init/doc/README`
+   say **0.4.0** while ~30 code/doc comments say **v0.4.1** with no `[0.4.1]`
+   CHANGELOG cut; decide cut-vs-strip before release. Also: detector path-driven
+   flows still read `vim.bo`/current buffer (should thread `bufnr`); integration
+   spec duplicates 4 dedicated specs; python.lua async install chain lacks
+   coverage.
 
 ## Where things live
 
