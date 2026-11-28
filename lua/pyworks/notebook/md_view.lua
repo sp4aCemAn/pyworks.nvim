@@ -88,6 +88,24 @@ local function drop_match(winid)
 	end
 end
 
+-- Restore the user's saved window options and clear our per-window state.
+-- Must run on BOTH the "left the notebook" path and the "conceal disabled"
+-- path, otherwise a turned-off concealment leaves conceallevel=2 / concealcursor
+-- in place (hiding text in unrelated modes) and a stale win_state that skips
+-- the save-on-entry on re-enable.
+local function restore_window(winid)
+	drop_match(winid)
+	local saved = win_saved_opts[winid]
+	if saved then
+		vim.api.nvim_win_call(winid, function()
+			vim.wo.conceallevel = saved.conceallevel
+			vim.wo.concealcursor = saved.concealcursor
+		end)
+		win_saved_opts[winid] = nil
+	end
+	win_state[winid] = nil
+end
+
 local function apply_window(winid)
 	if not vim.api.nvim_win_is_valid(winid) then
 		return false
@@ -99,16 +117,7 @@ local function apply_window(winid)
 		-- matches AND options survive a buffer switch — without this the
 		-- stale line ranges would conceal unrelated buffers and
 		-- conceallevel=2 would hide text in other filetypes.
-		drop_match(winid)
-		local saved = win_saved_opts[winid]
-		if saved then
-			vim.api.nvim_win_call(winid, function()
-				vim.wo.conceallevel = saved.conceallevel
-				vim.wo.concealcursor = saved.concealcursor
-			end)
-			win_saved_opts[winid] = nil
-		end
-		win_state[winid] = nil
+		restore_window(winid)
 		return false
 	end
 
@@ -117,6 +126,10 @@ local function apply_window(winid)
 	drop_match(winid)
 
 	if not conceal_enabled() then
+		-- Concealment was turned off after chrome was applied: restore the
+		-- user's options (otherwise conceallevel/concealcursor/foldlevel leak)
+		-- and clear state so re-enable re-initializes correctly.
+		restore_window(winid)
 		return false
 	end
 
