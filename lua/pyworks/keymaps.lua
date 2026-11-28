@@ -30,6 +30,44 @@ local CELL_TIMEOUT_MS = 30000 -- Maximum wait time per cell (30 seconds)
 -- cells against the shared Out[N] completion counter.
 local run_all_in_progress = {}
 
+-- Config-driven keymap schema: every binding below is addressed by a stable
+-- action id and resolved to its lhs through setup{ keymaps = { ... } }. Users
+-- remap by id (e.g. keymaps = { run_line = "<localleader>l" }) or disable with
+-- keymaps = { run_line = false }. Defaults are chosen to be prefix-free: no
+-- action's default lhs is a prefix of another's, so no binding waits on
+-- 'timeoutlen' (the old <leader>jf/<leader>jfm and <leader>jm/<leader>jma
+-- pairs were shadowed).
+local function keymaps_config()
+	local ok, pyworks = pcall(require, "pyworks")
+	local cfg = ok and pyworks.get_config and pyworks.get_config() or nil
+	return (cfg and cfg.keymaps) or {}
+end
+
+-- Resolve an action id to its lhs, or false when disabled.
+local function lhs(id, default)
+	local v = keymaps_config()[id]
+	if v == nil then
+		return default
+	end
+	if v == false then
+		return false
+	end
+	return v
+end
+
+-- vim.keymap.set wrapper honoring disable(false) and multi-mode lists.
+local function safe_set(modes, lhs_, handler, opts)
+	if lhs_ == false or lhs_ == nil then
+		return
+	end
+	if type(modes) == "string" then
+		modes = { modes }
+	end
+	for _, m in ipairs(modes) do
+		vim.keymap.set(m, lhs_, handler, opts)
+	end
+end
+
 -- Debug log file (set vim.g.pyworks_debug_file = "/tmp/pyworks.log" to enable)
 local function debug_log(msg)
 	local log_file = vim.g.pyworks_debug_file
@@ -303,7 +341,7 @@ function M.setup_buffer_keymaps()
 		-- ============================================================================
 
 		-- Run current line (auto-initializes kernel if needed)
-		vim.keymap.set("n", "<leader>jl", function()
+		safe_set("n", lhs("run_line", "<leader>jl"), function()
 			local bufnr = vim.api.nvim_get_current_buf()
 			if not vim.b[bufnr].molten_initialized then
 				local ft = vim.bo.filetype
@@ -357,28 +395,20 @@ function M.setup_buffer_keymaps()
 			end
 		end, vim.tbl_extend("force", opts, { desc = "Molten: Run current line" }))
 
-		-- Run visual selection
-		vim.keymap.set(
-			"v",
-			"<leader>jr",
-			":<C-u>MoltenEvaluateVisual<CR>",
-			vim.tbl_extend("force", opts, { desc = "Run selection" })
-		)
-
-		-- Also support visual block mode
-		vim.keymap.set(
-			"x",
-			"<leader>jr",
+		-- Run visual selection (normal-visual + visual-block)
+		safe_set(
+			{ "v", "x" },
+			lhs("run_selection", "<leader>jr"),
 			":<C-u>MoltenEvaluateVisual<CR>",
 			vim.tbl_extend("force", opts, { desc = "Run selection" })
 		)
 
 		-- Run current cell and move to next (classic Jupyter Shift+Enter behavior)
-		vim.keymap.set("n", "<leader>jj", function()
+		safe_set("n", lhs("run_cell_advance", "<leader>jj"), function()
 			get_cell_engine().run_cell({ advance = true })
 		end, vim.tbl_extend("force", opts, { desc = "Run cell and move to next" }))
 
-		vim.keymap.set("n", "<leader>jk", function()
+		safe_set("n", lhs("run_cell", "<leader>jk"), function()
 			get_cell_engine().run_cell()
 		end, vim.tbl_extend("force", opts, { desc = "Run cell (stay in place)" }))
 
@@ -420,7 +450,7 @@ function M.setup_buffer_keymaps()
 		-- - Uses API calls (nvim_win_set_cursor) instead of normal! commands
 		--   to work from any mode including terminal mode
 		-- ============================================================================
-		vim.keymap.set("n", "<leader>jR", function()
+		safe_set("n", lhs("run_all", "<leader>jR"), function()
 			local bufnr = vim.api.nvim_get_current_buf()
 			if not vim.b[bufnr].molten_initialized then
 				vim.notify("No kernel initialized. Press <leader>jl to auto-initialize.", vim.log.levels.WARN)
@@ -551,7 +581,7 @@ function M.setup_buffer_keymaps()
 		-- ============================================================================
 
 		-- Visual select current cell
-		vim.keymap.set("n", "<leader>jv", function()
+		safe_set("n", lhs("select_cell", "<leader>jv"), function()
 			if vim.bo.filetype == "python" and not vim.g.python3_host_prog then
 				vim.notify("Python host not configured. Run :PyworksSetup first", vim.log.levels.WARN)
 				return
@@ -578,7 +608,7 @@ function M.setup_buffer_keymaps()
 		end, vim.tbl_extend("force", opts, { desc = "Visual select current cell" }))
 
 		-- Go to cell N
-		vim.keymap.set("n", "<leader>jg", function()
+		safe_set("n", lhs("goto_cell", "<leader>jg"), function()
 			vim.ui.input({ prompt = "Go to cell number: " }, function(input)
 				if not input or input == "" then
 					return
@@ -613,7 +643,7 @@ function M.setup_buffer_keymaps()
 		-- OUTPUT MANAGEMENT
 		-- ============================================================================
 
-		vim.keymap.set("n", "<leader>jd", function()
+		safe_set("n", lhs("clear_output", "<leader>jd"), function()
 			local cell_num = ui.get_current_cell_number()
 			if cell_num == 0 then
 				vim.notify("Not in a cell", vim.log.levels.INFO)
@@ -631,19 +661,19 @@ function M.setup_buffer_keymaps()
 		-- CELL CREATION
 		-- ============================================================================
 
-		vim.keymap.set("n", "<leader>ja", function()
+		safe_set("n", lhs("insert_cell_above", "<leader>ja"), function()
 			get_cell_engine().insert_cell_above()
 		end, vim.tbl_extend("force", opts, { desc = "Insert code cell above" }))
 
-		vim.keymap.set("n", "<leader>jb", function()
+		safe_set("n", lhs("insert_cell_below", "<leader>jb"), function()
 			get_cell_engine().insert_cell_below()
 		end, vim.tbl_extend("force", opts, { desc = "Insert code cell below" }))
 
-		vim.keymap.set("n", "<leader>jma", function()
+		safe_set("n", lhs("insert_md_above", "<leader>jA"), function()
 			get_cell_engine().insert_markdown_above()
 		end, vim.tbl_extend("force", opts, { desc = "Insert markdown cell above" }))
 
-		vim.keymap.set("n", "<leader>jmb", function()
+		safe_set("n", lhs("insert_md_below", "<leader>jB"), function()
 			get_cell_engine().insert_markdown_below()
 		end, vim.tbl_extend("force", opts, { desc = "Insert markdown cell below" }))
 
@@ -652,13 +682,13 @@ function M.setup_buffer_keymaps()
 		-- ============================================================================
 
 		-- Toggle cell type (code ↔ markdown)
-		vim.keymap.set("n", "<leader>jt", function()
+		safe_set("n", lhs("toggle_cell_type", "<leader>jt"), function()
 			if not get_cell_engine().toggle_cell_type() then
 				vim.notify("Not in a cell", vim.log.levels.WARN)
 			end
 		end, vim.tbl_extend("force", opts, { desc = "Toggle cell type" }))
 
-		vim.keymap.set("n", "<leader>jJ", function()
+		safe_set("n", lhs("merge_cell_below", "<leader>jJ"), function()
 			if not get_cell_engine().merge_cell_below() then
 				vim.notify("No cell below to merge", vim.log.levels.WARN)
 			else
@@ -666,7 +696,7 @@ function M.setup_buffer_keymaps()
 			end
 		end, vim.tbl_extend("force", opts, { desc = "Merge with cell below" }))
 
-		vim.keymap.set("n", "<leader>js", function()
+		safe_set("n", lhs("split_cell", "<leader>js"), function()
 			get_cell_engine().split_cell()
 			vim.notify("Cell split", vim.log.levels.INFO)
 		end, vim.tbl_extend("force", opts, { desc = "Split cell at cursor" }))
@@ -675,34 +705,34 @@ function M.setup_buffer_keymaps()
 		-- CELL FOLDING & UI
 		-- ============================================================================
 
-		vim.keymap.set("n", "<leader>jf", function()
+		safe_set("n", lhs("fold_toggle", "<leader>jf"), function()
 			ui.toggle_cell_folding()
 		end, vim.tbl_extend("force", opts, { desc = "Toggle cell folding" }))
 
-		vim.keymap.set("n", "<leader>jc", function()
+		safe_set("n", lhs("collapse_cell", "<leader>jc"), function()
 			ui.collapse_cell()
 		end, vim.tbl_extend("force", opts, { desc = "Collapse current cell" }))
 
-		vim.keymap.set("n", "<leader>jC", function()
+		safe_set("n", lhs("collapse_all", "<leader>jC"), function()
 			ui.collapse_all_cells()
 		end, vim.tbl_extend("force", opts, { desc = "Collapse all cells" }))
 
-		vim.keymap.set("n", "<leader>je", function()
+		safe_set("n", lhs("expand_cell", "<leader>je"), function()
 			ui.expand_cell()
 		end, vim.tbl_extend("force", opts, { desc = "Expand current cell" }))
 
-		vim.keymap.set("n", "<leader>jE", function()
+		safe_set("n", lhs("expand_all", "<leader>jE"), function()
 			ui.expand_all_cells()
 		end, vim.tbl_extend("force", opts, { desc = "Expand all cells" }))
 
-		vim.keymap.set("n", "<leader>jn", function()
+		safe_set("n", lhs("number_cells", "<leader>jn"), function()
 			ui.number_cells()
 			vim.notify("Cell numbers refreshed", vim.log.levels.INFO)
 		end, vim.tbl_extend("force", opts, { desc = "Refresh cell numbers" }))
 	else
 		-- Fallback keymaps when Molten is not available (select text for manual copying)
 
-		vim.keymap.set("n", "<leader>jv", function()
+		safe_set("n", lhs("select_cell", "<leader>jv"), function()
 			-- Use pcall to handle E486 (pattern not found) gracefully
 			local ok = pcall(function()
 				local cp = cell_pattern():gsub("/", "\\/")
@@ -718,35 +748,40 @@ function M.setup_buffer_keymaps()
 			end
 		end, vim.tbl_extend("force", opts, { desc = "Select current cell (Molten not available)" }))
 
-		vim.keymap.set("v", "<leader>jr", function()
+		safe_set("v", lhs("run_selection", "<leader>jr"), function()
 			vim.notify("Molten not available. Copy selection to run elsewhere.", vim.log.levels.WARN)
 		end, vim.tbl_extend("force", opts, { desc = "Run selection (Molten not available)" }))
 
-		vim.keymap.set("n", "<leader>jl", function()
+		safe_set("n", lhs("run_line", "<leader>jl"), function()
 			vim.notify("Molten not available. Use :MoltenInit to initialize.", vim.log.levels.WARN)
 		end, vim.tbl_extend("force", opts, { desc = "Run current line (Molten not available)" }))
 	end
 
-	vim.keymap.set("n", "<leader>j]", function()
+	safe_set("n", lhs("next_cell", "<leader>j]"), function()
 		if not get_cell_engine().next_cell() then
 			vim.notify("No more cells", vim.log.levels.INFO)
 		end
 	end, vim.tbl_extend("force", opts, { desc = "Next cell" }))
 
-	vim.keymap.set("n", "<leader>j[", function()
+	safe_set("n", lhs("prev_cell", "<leader>j["), function()
 		if not get_cell_engine().prev_cell() then
 			vim.notify("No previous cell", vim.log.levels.INFO)
 		end
 	end, vim.tbl_extend("force", opts, { desc = "Previous cell" }))
 
 	-- Format markdown cell content (independent of Molten; notebooks.md_formatter).
-	-- Primary: <leader>jm (keeps <leader>jf unshadowed so fold toggling is
-	-- instant); <leader>jfm kept as an alias for muscle memory.
+	-- Default <leader>jm; the jfm alias was dropped because it shadowed the fold
+	-- toggle (<leader>jf) behind a timeoutlen wait. Insert-markdown moved to
+	-- <leader>jA/<leader>jB so <leader>jm is no longer a prefix of them.
 	local format_md = function()
 		require("pyworks.commands.format_cell").format_current_cell()
 	end
-	vim.keymap.set("n", "<leader>jm", format_md, vim.tbl_extend("force", opts, { desc = "Format markdown cell" }))
-	vim.keymap.set("n", "<leader>jfm", format_md, vim.tbl_extend("force", opts, { desc = "Format markdown cell" }))
+	safe_set(
+		"n",
+		lhs("format_markdown", "<leader>jm"),
+		format_md,
+		vim.tbl_extend("force", opts, { desc = "Format markdown cell" })
+	)
 end
 
 -- Register the debug-only user command. Kept OUT of setup_buffer_keymaps:
@@ -763,13 +798,24 @@ function M.register_debug_commands()
 	end, { desc = "Debug: dump all extmarks to see Molten output format" })
 end
 
+-- Global (non-filetype-gated) keymaps. Bound once, from setup().
+function M.setup_global_keymaps()
+	safe_set(
+		"n",
+		lhs("install_missing", "<leader>pi"),
+		"<cmd>PyworksSync<cr>",
+		{ desc = "Pyworks: Install missing packages" }
+	)
+	safe_set("n", lhs("status", "<leader>ps"), "<cmd>PyworksStatus<cr>", { desc = "Pyworks: Show package status" })
+end
+
 -- Set up Molten kernel management keymaps
 function M.setup_molten_keymaps()
 	local opts = { buffer = true, silent = true }
 	local has_molten = vim.fn.exists(":MoltenInit") == 2
 
 	if has_molten then
-		vim.keymap.set("n", "<leader>mi", function()
+		safe_set("n", lhs("kernel_init", "<leader>mi"), function()
 			vim.ui.input({ prompt = "Kernel name: " }, function(input)
 				if input and input:match("^[%w%-_%.]+$") then
 					vim.cmd("MoltenInit " .. input)
@@ -782,21 +828,21 @@ function M.setup_molten_keymaps()
 			end)
 		end, vim.tbl_extend("force", opts, { desc = "Initialize kernel" }))
 
-		vim.keymap.set("n", "<leader>mr", function()
+		safe_set("n", lhs("kernel_restart", "<leader>mr"), function()
 			local ok = pcall(vim.cmd, "MoltenRestart")
 			if not ok then
 				vim.notify("No kernel to restart. Initialize with <leader>mi first.", vim.log.levels.WARN)
 			end
 		end, vim.tbl_extend("force", opts, { desc = "Restart kernel" }))
 
-		vim.keymap.set("n", "<leader>mx", function()
+		safe_set("n", lhs("kernel_interrupt", "<leader>mx"), function()
 			local ok = pcall(vim.cmd, "MoltenInterrupt")
 			if not ok then
 				vim.notify("No kernel to interrupt. Initialize with <leader>mi first.", vim.log.levels.WARN)
 			end
 		end, vim.tbl_extend("force", opts, { desc = "Interrupt execution" }))
 
-		vim.keymap.set("n", "<leader>mI", function()
+		safe_set("n", lhs("kernel_info", "<leader>mI"), function()
 			local ok = pcall(vim.cmd, "MoltenInfo")
 			if not ok then
 				vim.notify("No kernel info available. Initialize with <leader>mi first.", vim.log.levels.WARN)
