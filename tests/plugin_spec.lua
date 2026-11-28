@@ -120,5 +120,44 @@ describe("plugin/pyworks", function()
 			vim.api.nvim_buf_delete(bufnr, { force = true })
 			vim.fn.delete(dir, "rf")
 		end)
+
+		it("with bang, opts.force reaches the guard (no unsaved-edit refusal) and reloads from disk", function()
+			-- Regression: `ev.bang` is a boolean for Lua command callbacks, but
+			-- the handler compared it to the string "!", so :PyworksReloadNotebook!
+			-- silently behaved like the un-banged variant and refused to discard
+			-- edits. With the fix, the bang must force the reload.
+			local dir = vim.fn.tempname()
+			vim.fn.mkdir(dir, "p")
+			local nb_path = dir .. "/nb.ipynb"
+			vim.fn.writefile({ '{"nbformat": 4, "cells": []}' }, nb_path)
+
+			local bufnr = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_buf_set_name(bufnr, nb_path)
+			vim.bo[bufnr].buftype = ""
+			vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { "unsaved edit sentinel" })
+			vim.bo[bufnr].modified = true
+			vim.api.nvim_set_current_buf(bufnr)
+
+			local warned = false
+			local orig_notify = vim.notify
+			vim.notify = function(msg, level)
+				if type(msg) == "string" and msg:match("unsaved edits") then
+					warned = true
+				end
+			end
+			local ok = pcall(vim.cmd, "PyworksReloadNotebook!")
+			vim.notify = orig_notify
+
+			assert.is_true(ok)
+			-- The force path must NOT hit the unsaved-edit refusal warning...
+			assert.is_false(warned)
+			-- ...and the buffer was re-read from disk (sentinel gone).
+			local first = vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1] or ""
+			assert.is_true(first:match("^%s*{") ~= nil)
+
+			guard.force_reset()
+			vim.api.nvim_buf_delete(bufnr, { force = true })
+			vim.fn.delete(dir, "rf")
+		end)
 	end)
 end)
