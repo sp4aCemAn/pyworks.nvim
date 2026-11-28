@@ -25,6 +25,7 @@ local config = {
 }
 
 function M.configure(opts)
+	vim.validate({ opts = { opts, "table", true } })
 	config = vim.tbl_deep_extend("force", config, opts or {})
 end
 
@@ -607,6 +608,7 @@ local python_stdlib = {
 
 -- Map import to package name
 function M.map_import_to_package(import_name, language)
+	vim.validate({ import_name = { import_name, "string" }, language = { language, "string", true } })
 	language = language or "python"
 	local mappings = package_mappings[language] or {}
 	return mappings[import_name] or import_name
@@ -614,6 +616,7 @@ end
 
 -- Map package name back to import name (for checking if installed)
 function M.map_package_to_import(package_name, language)
+	vim.validate({ package_name = { package_name, "string" }, language = { language, "string", true } })
 	language = language or "python"
 	local mappings = reverse_package_mappings[language] or {}
 	return mappings[package_name:lower()] or package_name
@@ -622,6 +625,7 @@ end
 -- Map a list of package names, applying known mappings (e.g., sklearn -> scikit-learn)
 -- Returns mapped list and a table of any mappings that were applied
 function M.map_packages(pkg_list, language)
+	vim.validate({ pkg_list = { pkg_list, "table" }, language = { language, "string", true } })
 	language = language or "python"
 	local mapped = {}
 	local applied_mappings = {}
@@ -733,6 +737,7 @@ end
 
 -- Scan file for imports
 function M.scan_imports(filepath, language)
+	vim.validate({ filepath = { filepath, "string", true }, language = { language, "string", true } })
 	-- Validate inputs
 	if not filepath or filepath == "" then
 		return {}
@@ -811,6 +816,11 @@ end
 -- Get installed packages for a language (async: the callback receives the
 -- installed list; cache hits resolve synchronously)
 function M.get_installed_packages(language, filepath, callback)
+	vim.validate({
+		language = { language, "string", true },
+		filepath = { filepath, "string", true },
+		callback = { callback, "function" },
+	})
 	-- Key the cache per PROJECT (every file in one venv shares the same
 	-- installed list) instead of per file, so a whole project shares one
 	-- entry instead of duplicating one per file.
@@ -836,6 +846,11 @@ end
 
 -- Detect missing packages (async; the callback receives the missing list)
 function M.detect_missing_packages(filepath, language, callback)
+	vim.validate({
+		filepath = { filepath, "string", true },
+		language = { language, "string", true },
+		callback = { callback, "function" },
+	})
 	local imports = M.scan_imports(filepath, language)
 	M.get_installed_packages(language, filepath, function(installed)
 		-- Convert installed list to a set for faster lookup
@@ -864,6 +879,7 @@ end
 
 -- Check if a module is likely a custom/local package
 function M.is_custom_package(module_name, language)
+	vim.validate({ module_name = { module_name, "string", true }, language = { language, "string", true } })
 	if language == "python" then
 		-- Skip nil or empty
 		if not module_name or module_name == "" then
@@ -914,6 +930,7 @@ end
 
 -- Check if a module is part of standard library
 function M.is_stdlib(module_name, language)
+	vim.validate({ module_name = { module_name, "string", true }, language = { language, "string", true } })
 	if language == "python" then
 		return python_stdlib[module_name] == true
 	end
@@ -988,6 +1005,7 @@ end
 
 -- Filter packages to only valid names
 function M.validate_package_names(packages)
+	vim.validate({ packages = { packages, "table" } })
 	local valid = {}
 	local invalid = {}
 	for _, pkg in ipairs(packages) do
@@ -1002,6 +1020,7 @@ end
 
 -- Re-scan imports after file save (async internally; results notify)
 function M.rescan_for_language(filepath, language)
+	vim.validate({ filepath = { filepath, "string", true }, language = { language, "string", true } })
 	-- Invalidate cache
 	cache.invalidate("imports_" .. filepath .. "_" .. language)
 
@@ -1016,6 +1035,7 @@ end
 -- Analyze current buffer (async; the callback receives
 -- { imports, installed, missing })
 function M.analyze_buffer(language, callback)
+	vim.validate({ language = { language, "string", true }, callback = { callback, "function" } })
 	local filepath = vim.api.nvim_buf_get_name(0)
 	if filepath == "" then
 		callback({ imports = {}, missing = {}, installed = {} })
