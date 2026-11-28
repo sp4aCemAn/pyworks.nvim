@@ -92,7 +92,7 @@ For inline plot/image display:
    - `<leader>jl` - Run current line (auto-initializes kernel on first use)
    - `<leader>jj` - Run cell and move to next (Shift+Enter in Jupyter)
 
-4. **Create new cells**: `<leader>ja` / `jb` / `jma` / `jmb` (above/below, code/markdown)
+4. **Create new cells**: `<leader>ja` / `jb` / `jA` / `jB` (above/below, code/markdown)
 
 5. **Package management**:
    - Missing packages detected automatically
@@ -132,8 +132,8 @@ For inline plot/image display:
 | ------------- | ----------------------------- |
 | `<leader>ja`  | Insert code cell above        |
 | `<leader>jb`  | Insert code cell below        |
-| `<leader>jma` | Insert markdown cell above    |
-| `<leader>jmb` | Insert markdown cell below    |
+| `<leader>jA`  | Insert markdown cell above    |
+| `<leader>jB`  | Insert markdown cell below    |
 
 ### Cell Operations
 
@@ -142,7 +142,7 @@ For inline plot/image display:
 | `<leader>jt` | Toggle cell type (code ↔ markdown) |
 | `<leader>jJ` | Merge with cell below      |
 | `<leader>js` | Split cell at cursor       |
-| `<leader>jm` | Format markdown cell (via `notebooks.md_formatter`; `<leader>jfm` alias) |
+| `<leader>jm` | Format markdown cell (via `notebooks.md_formatter`) |
 
 ### Cell Folding & UI
 
@@ -264,7 +264,7 @@ require("pyworks").setup({
                                 -- notebook buffers; "attach": status quo
     md_formatter = { "pandoc", "-f", "gfm", "-t", "markdown" },
                                 -- argv used by :PyworksFormatMarkdownCell /
-                                -- <leader>jfm; any stdin->stdout formatter works
+                                -- <leader>jm; any stdin->stdout formatter works
     md_conceal = true,          -- hide the markdown "# " comment prefix inline
                                 -- (the cursor line always shows it, so editing
                                 -- stays honest)
@@ -402,7 +402,7 @@ Escape hatches: `notebooks.lsp = "detach"` (no LSP clients at all on notebook bu
 **Q: Markdown cells don't look like markdown**
 A: By default (`notebooks.md_conceal = true`) pyworks hides the jupytext `# ` comment prefix on markdown cell lines, so they read as plain markdown; the line your cursor sits on always shows the real prefix, and `md_conceal = false` restores raw editing. For richer styling (headings, bold, inline images) use [markview.nvim](https://github.com/OXY2CREATIONS/markview.nvim) — it renders jupytext percent cells natively and composes cleanly with pyworks.
 
-**Q: `<leader>jfm` warns that the markdown formatter is missing**
+**Q: `<leader>jm` warns that the markdown formatter is missing**
 A: The default formatter is `pandoc`. Install it, or point `notebooks.md_formatter` at any stdin→stdout markdown formatter, e.g. `{ "prettier", "--parser", "markdown" }`.
 
 **Q: E132 "Function call depth" error or notebook won't reload**
