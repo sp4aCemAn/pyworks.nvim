@@ -258,7 +258,8 @@ function M.create_venv(filepath)
 	local success, result, _ = utils.system_with_timeout(cmd, VENV_CREATE_TIMEOUT_MS)
 
 	if success then
-		cache.invalidate("venv_check")
+		-- No venv_check cache exists (has_venv probes live); the old
+		-- invalidate("venv_check") was a permanent no-op and was removed.
 		state.set_env_status("python", "venv_created")
 	else
 		local error_msg =

@@ -9,15 +9,13 @@ local cache = {}
 -- Maximum cache entries to prevent unbounded growth
 local MAX_CACHE_SIZE = 1000
 
--- Default TTL values (in seconds)
+-- Default TTL values (in seconds). Keys here MUST correspond to a real
+-- cache.set producer (matched by prefix in get_ttl); entries with no writer
+-- were removed (venv_check/notebook_metadata/package_detection/environment_status).
 local default_ttl = {
-	jupytext_installed = 3600, -- 1 hour (rarely changes)
-	venv_check = 30, -- 30 seconds
+	jupytext_installed = 3600, -- 1 hour (rarely changes); keyed per project as jupytext_installed_<root>
 	kernel_list = 60, -- 1 minute
-	installed_packages = 300, -- 5 minutes
-	notebook_metadata = 120, -- 2 minutes
-	package_detection = 60, -- 1 minute
-	environment_status = 30, -- 30 seconds
+	installed_packages = 300, -- 5 minutes (keyed installed_packages_<root>)
 }
 
 -- Get TTL for a key type (case-insensitive prefix matching)
