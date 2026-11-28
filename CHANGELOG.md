@@ -18,6 +18,13 @@ All notable changes to pyworks.nvim will be documented in this file.
 
 ### Fixed
 
+- **`:MoltenInit` no longer fails with `[Errno 2] .../jupyter/runtime/
+  kernel-<id>.json` on fresh machines**: Molten's kernel startup writes
+  its client connection file into `~/.local/share/jupyter/runtime`, and
+  jupyter_client does not create that directory — the kernel actually
+  started (process alive, ports bound) and was then orphaned by the
+  error. pyworks now ensures the runtime dir exists (mode 0700) during
+  `setup()` and before kernel creation.
 - **Notebooks no longer reopen as a blank locked buffer**: a notebook
   whose conversion had failed once (JSON fallback view, `modifiable`
   locked) stayed BLANK on every subsequent open — `:edit` wipes the

@@ -117,6 +117,14 @@ everywhere.
 **The registration chain (debugged live 2026-11-22 — every step failed
 independently once):**
 
+0. **jupyter runtime dir exists** (`~/.local/share/jupyter/runtime`,
+   mode 0700): Molten's kernel startup writes its CLIENT connection
+   file there and jupyter_client (8.x) does not mkdir it first — on
+   machines that never ran a jupyter CLI app every `:MoltenInit` died
+   with `[Errno 2] .../kernel-<id>.json` while the kernel process was
+   actually RUNNING (orphaned). pyworks creates it in `setup()` and
+   before kernel creation (`detector.ensure_jupyter_runtime_dir`,
+   live bug 2026-11-27).
 1. pynvim importable by the python **host** interpreter. pyworks installs
    pynvim only into PROJECT venvs — never into `python3_host_prog` — so a
    host without pynvim cannot register anything, and the gap is invisible
