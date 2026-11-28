@@ -126,9 +126,10 @@ on real (filetype=python) buffers — see docs/UX_MODEL_A_REFACTOR.md.
   0.11+, vim.lsp.buf_detach_client fallback on 0.10). `"attach"` installs
    nothing.
 - **`commands/format_cell.lua`** — `:PyworksFormatMarkdownCell` /
-  `<leader>jfm` (keymaps.lua tail): region via
-  `_find_enclosing_md_region` (now a `cell_model.cell_at` call-through, F4 —
-  marker line counts as inside; code/preamble/empty → refuse). Canonical
+  `<leader>jm` (keymaps.lua tail): region via
+  `cell_model.cell_at` (the inline predicate at the format call site; the
+  `find_enclosing_md_region` helper is currently UNWIRED and only exercised by
+  tests — marker line counts as inside; code/preamble/empty → refuse). Canonical
   md content is **uncommented** (`notebook/percent_md.lua`) before being
   piped async through `notebooks.md_formatter` and **re-commented** before
   the content range is rewritten (`utils.async_system_call` gained `stdin`
