@@ -65,3 +65,6 @@ Manifest.toml
 *.jl.*.cov
 *.jl.cov
 *.jl.mem
+
+# Archived dev-notes tarballs (no consumer in code/CI/docs)
+notes_archive_*.tar.gz
