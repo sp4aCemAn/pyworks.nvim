@@ -153,7 +153,7 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
    window switches. Runtime confirmed at 7b50314 (no-stomp live, user
    opts correct) — bugs are deeper in molten/image.nvim behavior.
    Full debug state, environment topology, and leads:
-   `notes/HANDOFF_IMAGE_BUGS.md` (untracked handoff doc — read it
+   `docs/HANDOFF_IMAGE_BUGS.md` (tracked handoff doc — read it
    FIRST for this thread). Immediate leads: image.nvim
    with_virtual_padding extmark inspection; tmux `focus-events on`.
 2. **KNOWN-UPSTREAM (red e2e steps)**: vanilla Molten receives only the
