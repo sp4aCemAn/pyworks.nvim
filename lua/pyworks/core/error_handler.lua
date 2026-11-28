@@ -11,6 +11,7 @@ end
 
 -- Protected function execution with user-friendly error messages
 function M.protected_call(func, error_prefix, ...)
+	vim.validate({ func = { func, "function" }, error_prefix = { error_prefix, "string" } })
 	local ok, result = pcall(func, ...)
 	if not ok then
 		local error_msg = tostring(result)
@@ -24,7 +25,9 @@ function M.protected_call(func, error_prefix, ...)
 	return true, result
 end
 
--- Validate file path
+-- Validate file path. NOTE: deliberately NOT using vim.validate — these are the
+-- validators themselves; they must detect bad/nil input and return nil after
+-- notifying (callers branch on that), not throw. vim.validate would defeat that.
 function M.validate_filepath(filepath, operation)
 	operation = operation or "operation"
 
@@ -50,7 +53,7 @@ function M.validate_filepath(filepath, operation)
 	return filepath
 end
 
--- Validate directory path
+-- Validate directory path (validator, not vim.validate — see validate_filepath).
 function M.validate_directory(dirpath, operation)
 	operation = operation or "operation"
 
@@ -94,7 +97,7 @@ function M.validate_executable(exe_name, friendly_name)
 	return true
 end
 
--- Validate package list
+-- Validate package list (validator, not vim.validate — see validate_filepath).
 function M.validate_packages(packages, language)
 	language = language or "package"
 
