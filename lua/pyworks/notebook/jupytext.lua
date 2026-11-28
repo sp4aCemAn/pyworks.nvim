@@ -521,7 +521,4 @@ function M.reload_notebook(bufnr, force)
 	return true
 end
 
--- Legacy function name for compatibility
-M.configure_jupytext_nvim = M.configure_notebook_handler
-
 return M
