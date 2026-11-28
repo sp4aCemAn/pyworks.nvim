@@ -8,7 +8,6 @@ local utils = require("pyworks.utils")
 -- Detect terminal backend for image rendering
 -- Returns: backend name (string), is_supported (boolean), detection_info (string)
 local function detect_image_backend()
-	local term = vim.env.TERM or ""
 	local term_program = vim.env.TERM_PROGRAM or ""
 	local kitty_window_id = vim.env.KITTY_WINDOW_ID
 	local wezterm_pane = vim.env.WEZTERM_PANE
