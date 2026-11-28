@@ -321,3 +321,59 @@ describe("jupytext security", function()
 		assert.is_nil(source:match('"sh",%s*"-c"'), "jupytext.lua should not use sh -c wrapping")
 	end)
 end)
+
+describe("read_notebook re-open safety (blank-notebook regression)", function()
+	local filepath, bufnr
+
+	before_each(function()
+		-- A minimal valid .ipynb: conversion may fail (no jupytext in the
+		-- unit env) and take the JSON-fallback path — exactly the state
+		-- that locked the buffer in the live bug.
+		filepath = vim.fn.tempname() .. ".ipynb"
+		vim.fn.writefile({
+			"{",
+			' "cells": [],',
+			' "metadata": {},',
+			' "nbformat": 4,',
+			' "nbformat_minor": 5',
+			"}",
+		}, filepath)
+		bufnr = vim.api.nvim_create_buf(false, true)
+		vim.api.nvim_set_current_buf(bufnr)
+	end)
+
+	after_each(function()
+		if vim.api.nvim_buf_is_valid(bufnr) then
+			vim.api.nvim_buf_delete(bufnr, { force = true })
+		end
+		vim.fn.delete(filepath)
+	end)
+
+	it("writes fallback content into a buffer a previous open LOCKED", function()
+		-- Simulate open #1: JSON fallback ran and locked the buffer.
+		vim.bo[bufnr].modifiable = false
+
+		-- Open #2: BufReadCmd refires on the wiped buffer. Branch-agnostic:
+		-- with jupytext present this converts, without it the JSON fallback
+		-- runs — either way content MUST land in the (formerly locked)
+		-- buffer; the live bug left it blank.
+		local ok, err = pcall(jupytext._read_notebook, bufnr, filepath)
+		assert.is_true(ok, "re-open must not error: " .. tostring(err))
+
+		local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+		assert.is_true(#lines > 1, "re-open must never leave the buffer BLANK (got " .. #lines .. " lines)")
+	end)
+
+	it("leaves the buffer unlocked on the conversion-error text fallback", function()
+		-- Force the readfile failure branch: a nonexistent file makes
+		-- readfile error, exercising the final error-buffer branch.
+		local missing = vim.fn.tempname() .. ".ipynb"
+
+		local ok, err = pcall(jupytext._read_notebook, bufnr, missing)
+		assert.is_true(ok, "error fallback must not raise: " .. tostring(err))
+
+		local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+		assert.is_true(#lines > 1, "error fallback must render its guidance text, not a blank buffer")
+		assert.truthy(lines[1]:match("Error: Could not read notebook file"))
+	end)
+end)

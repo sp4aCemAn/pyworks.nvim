@@ -254,6 +254,14 @@ local function read_notebook(bufnr, filepath)
 		-- Disable swap file for this buffer to prevent E325 errors
 		vim.bo[bufnr].swapfile = false
 
+		-- Unlock BEFORE any content write. A previous open's JSON fallback
+		-- leaves the buffer modifiable=false; :edit wipes the buffer and
+		-- re-fires BufReadCmd on the SAME buffer, and every set_lines below
+		-- fails on that lock — leaving a BLANK buffer with ft=json (the
+		-- "blank notebook" live bug, 2026-11-27). The fallback re-locks
+		-- only after its content is in place.
+		vim.bo[bufnr].modifiable = true
+
 		-- Try to convert using jupytext
 		local content, convert_err = convert_ipynb_to_percent(filepath)
 
@@ -383,6 +391,7 @@ end
 -- Exposed for tests (private-function convention: M._name)
 M._write_notebook = write_notebook
 M._write_ipynb_content = write_ipynb_content
+M._read_notebook = read_notebook
 
 -- Setup notebook handling autocmds
 function M.setup_notebook_handler()
