@@ -103,4 +103,136 @@ describe("python command security", function()
 			assert.same({ "--user" }, invalid)
 		end)
 	end)
+
+	describe("config.use_uv is honored", function()
+		-- Regression: create_venv hardcoded `executable("uv")==1` and ignored
+		-- config.use_uv entirely, so use_uv=false still produced uv venvs.
+		local utils
+		local orig_system, orig_executable, orig_has_venv, orig_gpp
+
+		before_each(function()
+			utils = require("pyworks.utils")
+			orig_system = utils.system_with_timeout
+			orig_executable = vim.fn.executable
+			orig_has_venv = python.has_venv
+			orig_gpp = utils.get_project_paths
+			python.has_venv = function()
+				return false
+			end
+			utils.get_project_paths = function()
+				return "/tmp/pw_proj", "/tmp/pw_proj/.venv"
+			end
+			-- uv is installed on PATH
+			vim.fn.executable = function(x)
+				return x == "uv" and 1 or 0
+			end
+		end)
+		after_each(function()
+			utils.system_with_timeout = orig_system
+			vim.fn.executable = orig_executable
+			python.has_venv = orig_has_venv
+			utils.get_project_paths = orig_gpp
+		end)
+
+		it("uses uv when use_uv=true (uv available)", function()
+			python.configure({ use_uv = true })
+			local captured
+			utils.system_with_timeout = function(cmd)
+				captured = cmd
+				return true, "", nil
+			end
+			python.create_venv("/tmp/pw_proj/file.py")
+			assert.equals("uv", captured[1])
+			assert.equals("venv", captured[2])
+		end)
+
+		it("uses python -m venv when use_uv=false even though uv is available", function()
+			python.configure({ use_uv = false })
+			local captured
+			utils.system_with_timeout = function(cmd)
+				captured = cmd
+				return true, "", nil
+			end
+			python.create_venv("/tmp/pw_proj/file.py")
+			assert.is_not.equals("uv", captured[1])
+			assert.equals("-m", captured[2])
+			assert.equals("venv", captured[3])
+		end)
+	end)
+
+	describe("install_essentials validates config.essentials before exec", function()
+		-- Doctrine: every exec path sits behind the charset validator. essentials
+		-- previously reached pip unvalidated, so a typo'd option like "--index-url"
+		-- in config.essentials would be passed to pip.
+		local utils, state, python_mod
+
+		before_each(function()
+			package.loaded["pyworks.languages.python"] = nil
+			python = require("pyworks.languages.python")
+			python_mod = python
+			utils = require("pyworks.utils")
+			state = require("pyworks.core.state")
+
+			python_mod.configure({ essentials = { "goodpkg", "--index-url" }, auto_install_essentials = true })
+			python_mod.has_venv = function()
+				return true
+			end
+			-- Everything reports "missing" so both reach the install step.
+			python_mod.is_package_installed_async = function(_, _, cb)
+				cb(false)
+			end
+			python_mod.get_package_manager = function()
+				return "/venv/bin/pip"
+			end
+			python_mod.get_pip_path = function()
+				return "/venv/bin/pip"
+			end
+			utils.get_project_paths = function()
+				return "/tmp/pw_proj", "/tmp/pw_proj/.venv"
+			end
+			-- no in-flight guard interference
+			local orig_get = state.get
+			state.get = function(k)
+				if k:match("installing") then
+					return nil
+				end
+				return orig_get(k)
+			end
+		end)
+
+		it("drops the invalid essential and never passes it to pip", function()
+			local captured_cmd
+			local orig_system, orig_exec, orig_isdir
+			orig_system = vim.system
+			orig_exec = vim.fn.executable
+			orig_isdir = vim.fn.isdirectory
+			vim.system = function(cmd)
+				captured_cmd = cmd
+				return {
+					wait = function()
+						return { code = 0 }
+					end,
+				}
+			end
+			vim.fn.executable = function()
+				return 1
+			end
+			vim.fn.isdirectory = function()
+				return 1
+			end
+
+			python_mod.install_essentials("/tmp/pw_proj/file.py")
+			-- run any pending vim.schedule callbacks
+			vim.wait(100)
+
+			vim.system = orig_system
+			vim.fn.executable = orig_exec
+			vim.fn.isdirectory = orig_isdir
+
+			assert.is_not_nil(captured_cmd, "pip install should still run for the valid essential")
+			local joined = " " .. table.concat(captured_cmd, " ") .. " "
+			assert.is_truthy(joined:find(" goodpkg ", 1, true), "valid essential must be installed")
+			assert.is_nil(joined:find("index-url", 1, true), "option lookalike must be rejected, not exec'd")
+		end)
+	end)
 end)
