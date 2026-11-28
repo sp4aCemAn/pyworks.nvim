@@ -192,7 +192,10 @@ local function wait_for_cell_completion(bufnr, callback, opts)
 	opts = opts or {}
 	local timeout_ms = opts.timeout_ms or CELL_TIMEOUT_MS
 	local start_time = vim.uv.now()
-	local initial_completed = get_highest_completed_output(bufnr)
+	-- Baseline is sampled by the CALLER BEFORE dispatching the cell. Sampling it
+	-- here (after MoltenEvaluateRange + the cursor move) would already include a
+	-- fast cell's output, so no later Out[N] could exceed it -> 30s stall.
+	local initial_completed = opts.initial_completed or get_highest_completed_output(bufnr)
 
 	debug_log(string.format("wait_for_cell_completion: START initial_completed=%d", initial_completed))
 
@@ -504,6 +507,11 @@ function M.setup_buffer_keymaps()
 				-- Mark executed only for cells that actually dispatch
 				ui.mark_cell_executed(cell.index)
 
+				-- Snapshot the completion counter BEFORE dispatch so a fast cell
+				-- (output landing during the cursor move / event flush) is still
+				-- detected as a NEW Out[N] by the waiter below.
+				local baseline_completed = get_highest_completed_output(bufnr)
+
 				-- Execute the cell over its exact model range
 				local ok = pcall(vim.fn.MoltenEvaluateRange, cell.start_line, cell.end_line)
 				if not ok then
@@ -531,7 +539,7 @@ function M.setup_buffer_keymaps()
 					end
 					-- Small delay to let output render, then continue to next cell
 					schedule_next()
-				end)
+				end, { initial_completed = baseline_completed })
 			end
 
 			-- Start execution from the first marker cell
@@ -739,9 +747,13 @@ function M.setup_buffer_keymaps()
 	end
 	vim.keymap.set("n", "<leader>jm", format_md, vim.tbl_extend("force", opts, { desc = "Format markdown cell" }))
 	vim.keymap.set("n", "<leader>jfm", format_md, vim.tbl_extend("force", opts, { desc = "Format markdown cell" }))
+end
 
-	-- Debug command: dump all extmarks to see Molten's output format.
-	-- Previously registered at module load (side-effecting require).
+-- Register the debug-only user command. Kept OUT of setup_buffer_keymaps:
+-- that runs on every `FileType python`, which re-registered the command and
+-- put it outside the "commands belong in setup()" doctrine (it was also absent
+-- from integration_spec.expected_commands). Call once from setup().
+function M.register_debug_commands()
 	vim.api.nvim_create_user_command("PyworksDebugExtmarks", function()
 		local bufnr = vim.api.nvim_get_current_buf()
 		vim.notify("[DEBUG] Dumping all extmarks with virtual text:", vim.log.levels.INFO)
