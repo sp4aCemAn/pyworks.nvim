@@ -14,6 +14,7 @@ local KERNEL_CREATE_TIMEOUT_MS = 30000 -- 30 seconds for kernel creation
 
 -- Main file handler
 function M.on_file_open(filepath)
+	vim.validate({ filepath = { filepath, "string", true } })
 	-- Validate and ensure absolute filepath
 	if not filepath or filepath == "" then
 		return
@@ -74,6 +75,7 @@ end
 
 -- Handle notebook files
 function M.handle_notebook(filepath)
+	vim.validate({ filepath = { filepath, "string", true } })
 	-- Step 1: Ensure jupytext is available
 	local notebook = require("pyworks.notebook.jupytext")
 	if not notebook.ensure_jupytext(filepath) then
@@ -295,6 +297,11 @@ end
 -- Resolve the kernel for a language (async).
 -- Callback receives the kernel name, or nil when none exists/could be created.
 local function get_kernel_for_language(language, filepath, callback)
+	vim.validate({
+		language = { language, "string" },
+		filepath = { filepath, "string", true },
+		callback = { callback, "function" },
+	})
 	-- For non-Python or no filepath: generic kernel lookup
 	if language:lower() ~= "python" or not filepath then
 		fetch_kernelspecs(function(data)
@@ -444,6 +451,7 @@ end
 
 -- Python file handler
 function M.handle_python(filepath)
+	vim.validate({ filepath = { filepath, "string", true } })
 	if not report_project_and_venv(filepath, "project") then
 		-- Don't auto-create on file open, but still set up for manual
 		-- creation: store filepath for the PyworksSetup command
@@ -458,6 +466,7 @@ end
 
 -- Python notebook handler
 function M.handle_python_notebook(filepath)
+	vim.validate({ filepath = { filepath, "string", true } })
 	if not report_project_and_venv(filepath, "notebook") then
 		-- Don't auto-create for notebooks, let user decide
 		return
@@ -470,6 +479,7 @@ end
 
 -- Re-scan imports on file save
 function M.rescan_imports(filepath)
+	vim.validate({ filepath = { filepath, "string" } })
 	local ext = vim.fn.fnamemodify(filepath, ":e")
 	local ft = vim.bo.filetype
 
