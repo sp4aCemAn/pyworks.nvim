@@ -142,6 +142,8 @@ function M.progress_start(id, title, message)
 	end
 end
 
+-- Update an in-progress fidget/notify progress (UNWIRED: only progress_start and
+-- progress_finish have callers today; kept for callers that want live progress.)
 function M.progress_update(id, message, percentage)
 	if not config.show_progress then
 		return
@@ -174,6 +176,8 @@ function M.progress_finish(id, message)
 end
 
 -- Context-aware notification helpers
+-- notify_first_time is UNWIRED (notify_environment_ready hand-rolls the same
+-- is_first_time/mark_initialized dance) — a consolidation candidate, not dead.
 function M.notify_first_time(context, message, level)
 	if is_first_time(context) then
 		M.notify(message, level, { first_time = true })

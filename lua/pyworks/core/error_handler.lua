@@ -79,7 +79,8 @@ function M.validate_directory(dirpath, operation)
 	return dirpath
 end
 
--- Validate executable
+-- Validate executable (UNWIRED: kept as a reusable validator; no current caller.
+-- NOTE: routes through vim.notify, not core/notifications, per the legacy shape.)
 function M.validate_executable(exe_name, friendly_name)
 	friendly_name = friendly_name or exe_name
 
@@ -118,7 +119,9 @@ function M.validate_packages(packages, language)
 	return valid_packages
 end
 
--- Handle async job errors
+-- Handle async job errors (UNWIRED: no caller since the exec paths moved to
+-- vim.system callbacks that format their own errors. Beware: string.format("%d",
+-- exit_code) throws on a nil/signal-killed exit_code if ever wired.)
 function M.handle_job_error(job_id, exit_code, cmd_description)
 	if exit_code ~= 0 then
 		vim.notify(
@@ -130,7 +133,8 @@ function M.handle_job_error(job_id, exit_code, cmd_description)
 	return true
 end
 
--- Create error buffer with detailed information
+-- Create error buffer with detailed information (UNWIRED: python.lua builds its
+-- own unique-named error buffer inline; this helper has no caller.)
 function M.show_error_details(title, lines)
 	-- Create a new buffer
 	local buf = vim.api.nvim_create_buf(false, true)

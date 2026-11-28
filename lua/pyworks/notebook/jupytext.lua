@@ -108,7 +108,9 @@ end
 
 M._build_install_command = build_install_command
 
--- Install jupytext
+-- Install jupytext (UNWIRED: production installs jupytext via the essentials chain
+-- (init.lua python.essentials); this explicit installer is a fallback surface with
+-- no caller, and uses raw vim.system without a timeout if wired — prefer async wrapper.)
 function M.install_jupytext(filepath)
 	local python_path = M.get_python_for_jupytext(filepath)
 	if not python_path then
@@ -492,7 +494,9 @@ function M.configure_notebook_handler()
 	return false
 end
 
--- Reload a notebook buffer (useful after installing jupytext)
+-- Reload a notebook buffer (UNWIRED: :PyworksReloadNotebook uses the guarded
+-- plugin/pyworks.lua reload_notebook_buffer; this variant lacks the Molten teardown
+-- and recursion_guard, so do not wire it as-is.)
 -- force: when true, unsaved buffer edits are discarded; otherwise a
 -- modified buffer is refused so user edits are never silently destroyed.
 function M.reload_notebook(bufnr, force)

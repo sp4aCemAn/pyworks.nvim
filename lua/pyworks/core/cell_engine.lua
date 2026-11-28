@@ -77,8 +77,8 @@ end
 -- Line ranges of markdown cell *content*: marker line and the following
 -- marker are excluded; the final cell extends to end of buffer. Empty cells
 -- produce no region. Delegated to core/cell_model.markdown_regions (the
--- canonical cell model, F1); kept as the cell_engine API for existing
--- consumers.
+-- canonical cell model, F1); UNWIRED convenience delegate with no production
+-- caller (kept as the cell_engine API surface).
 function M.get_markdown_regions(bufnr)
 	vim.validate({ bufnr = { bufnr, "number", true } })
 	return require("pyworks.core.cell_model").markdown_regions(bufnr)
