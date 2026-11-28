@@ -333,6 +333,46 @@ describe("cell_engine", function()
 			vim.api.nvim_buf_delete(bufnr, { force = true })
 		end)
 
+		it("toggle_cell_type does not mangle a code cell titled with a literal [markdown]", function()
+			-- Regression: the old bare-substring match treated
+			-- "# %% load [markdown] data" as a markdown cell and gsub'd the tag
+			-- out of the TITLE. The model classifies by an anchored tag after the
+			-- marker, so this is a CODE cell; toggling must ADD a tag, not strip.
+			local bufnr = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_set_current_buf(bufnr)
+			vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
+				"# %% load [markdown] data",
+				"df.to_csv('x')",
+			})
+			vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+			local toggled = cell_engine.toggle_cell_type()
+			assert.is_true(toggled)
+			assert.equals("# %% [markdown] load [markdown] data", vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1])
+
+			-- and toggling back restores it exactly (strip only the leading tag)
+			cell_engine.toggle_cell_type()
+			assert.equals("# %% load [markdown] data", vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1])
+
+			vim.api.nvim_buf_delete(bufnr, { force = true })
+		end)
+
+		it("toggle_cell_type converts a raw cell to markdown cleanly", function()
+			local bufnr = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_set_current_buf(bufnr)
+			vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
+				"# %% [raw] hidden",
+				"print('hi')",
+			})
+			vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+			cell_engine.toggle_cell_type()
+			-- raw is not markdown -> toggles TO markdown, old [raw] tag dropped
+			assert.equals("# %% [markdown] hidden", vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1])
+
+			vim.api.nvim_buf_delete(bufnr, { force = true })
+		end)
+
 		it("run_cell treats a blank-only cell as empty", function()
 			local bufnr = vim.api.nvim_create_buf(false, true)
 			vim.api.nvim_set_current_buf(bufnr)
