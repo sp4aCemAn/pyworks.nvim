@@ -241,7 +241,9 @@ vim.api.nvim_create_user_command("PyworksReloadNotebook", function(ev)
 		vim.notify("Buffer name: " .. vim.api.nvim_buf_get_name(0), vim.log.levels.INFO)
 		return
 	end
-	reload_notebook_buffer(filepath, { force = ev.bang == "!" })
+	-- `ev.bang` is a boolean for Lua command callbacks (NOT the string "!"),
+	-- so comparing to "!" made the bang a silent no-op.
+	reload_notebook_buffer(filepath, { force = ev.bang == true })
 end, { desc = "Reload current notebook with jupytext conversion", bang = true })
 
 -- Handle session restore: re-trigger notebook conversion for .ipynb files
