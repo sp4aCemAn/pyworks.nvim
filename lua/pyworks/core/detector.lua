@@ -193,8 +193,37 @@ local function find_python_in_venv(venv_path)
 end
 
 -- Create a new kernel for the project (async; UI never blocks).
+-- Ensure the jupyter runtime directory exists (mode 0700, jupyter's own
+-- convention for this dir).
+--
+-- WHY: Molten's kernel startup writes the client connection file to
+-- ~/.local/share/jupyter/runtime/kernel-<id>.json, and jupyter_client
+-- (8.x, as vendored by the molten host) does NOT create the runtime
+-- directory first. On machines that never ran a jupyter CLI app, the
+-- dir never existed and every :MoltenInit failed with
+-- "[Errno 2] No such file or directory: .../kernel-<id>.json" — the
+-- kernel started fine and was then orphaned by the error (live bug,
+-- 2026-11-27). base defaults to the real user path; the parameter
+-- exists for tests.
+local function ensure_jupyter_runtime_dir(base)
+	base = base or vim.fn.expand("~/.local/share/jupyter")
+	local runtime_dir = base .. "/runtime"
+	if vim.fn.isdirectory(runtime_dir) == 1 then
+		return true
+	end
+	local ok = pcall(vim.fn.mkdir, runtime_dir, "p", 448) -- 448 = 0700
+	if not ok then
+		return false
+	end
+	-- mkdir's mode only applies to created leaves with "p"; harden the leaf.
+	pcall(vim.uv.fs_chmod, runtime_dir, 448)
+	return true
+end
+
 -- Callback receives the kernel name, or nil on any failure.
 local function create_kernel_for_project(project_dir, venv_path, python_path, callback)
+	ensure_jupyter_runtime_dir()
+
 	local project_name = vim.fn.fnamemodify(project_dir, ":t")
 	local parent_name = vim.fn.fnamemodify(vim.fn.fnamemodify(project_dir, ":h"), ":t")
 
@@ -464,6 +493,13 @@ M._match_kernel_in_specs = match_kernel_in_specs
 M._find_python_in_venv = find_python_in_venv
 M._fetch_kernelspecs = fetch_kernelspecs
 M._auto_init_molten = auto_init_molten
+M._ensure_jupyter_runtime_dir = ensure_jupyter_runtime_dir
+-- Public: called from setup() so the runtime dir exists before ANY
+-- MoltenInit (including manual <leader>mi, which bypasses the kernel
+-- creation path).
+M.ensure_jupyter_runtime_dir = function()
+	return ensure_jupyter_runtime_dir()
+end
 -- Export for testing
 M.detect_notebook_language = detect_notebook_language
 

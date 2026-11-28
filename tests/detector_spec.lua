@@ -411,6 +411,33 @@ describe("detector", function()
 		end)
 	end)
 
+	describe("_ensure_jupyter_runtime_dir", function()
+		it("creates the runtime dir with 0700 when missing (blank-init ENOENT fix)", function()
+			local base = vim.fn.tempname()
+			local ok = detector._ensure_jupyter_runtime_dir(base)
+
+			assert.is_true(ok)
+			assert.equals(1, vim.fn.isdirectory(base .. "/runtime"), "runtime dir must be created")
+			assert.equals("rwx------", vim.fn.getfperm(base .. "/runtime"):sub(1, 9), "runtime dir must be 0700")
+
+			vim.fn.delete(base, "rf")
+		end)
+
+		it("is idempotent and does not touch an existing dir", function()
+			local base = vim.fn.tempname()
+			vim.fn.mkdir(base .. "/runtime", "p")
+			vim.fn.writefile({ "keep" }, base .. "/runtime/existing.json")
+
+			assert.is_true(detector._ensure_jupyter_runtime_dir(base))
+			assert.equals("keep", vim.fn.readfile(base .. "/runtime/existing.json")[1])
+			-- second call: still true, content untouched
+			assert.is_true(detector._ensure_jupyter_runtime_dir(base))
+			assert.equals("keep", vim.fn.readfile(base .. "/runtime/existing.json")[1])
+
+			vim.fn.delete(base, "rf")
+		end)
+	end)
+
 	describe("_match_kernel_in_specs", function()
 		it("matches a kernel whose python is inside the project venv", function()
 			local specs = {

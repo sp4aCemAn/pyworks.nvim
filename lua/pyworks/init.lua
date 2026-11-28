@@ -324,6 +324,12 @@ function M.setup(opts)
 	-- Notebook-aware LSP diagnostics handling ("silence"/"attach")
 	require("pyworks.notebook.lsp").install()
 
+	-- jupyter runtime dir: Molten's kernel startup writes its client
+	-- connection file there and jupyter_client does not create the
+	-- directory — every MoltenInit would fail with ENOENT on a fresh
+	-- machine (live bug 2026-11-27).
+	require("pyworks.core.detector").ensure_jupyter_runtime_dir()
+
 	-- Inline markdown concealment chrome for notebook windows (Model A F6)
 	require("pyworks.notebook.md_view").setup()
 
