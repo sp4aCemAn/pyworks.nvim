@@ -25,6 +25,77 @@ describe("commands/create", function()
 		end)
 	end)
 
+	describe("open_and_verify_notebook recursion guard", function()
+		-- Regression: the notebook :edit / :edit! in open_and_verify_notebook
+		-- ran outside core/recursion_guard. The BufReadCmd -> conversion ->
+		-- MoltenTick chain can cascade into E132 without the guard, and the
+		-- second edit! was not even pcall'd (an error would abort it and leave
+		-- a stranded guard). Now both edits are held under one guard that is
+		-- released on every path.
+		local guard, jupytext, ui_mod
+		local saved = {}
+		local temp_nb
+
+		before_each(function()
+			guard = require("pyworks.core.recursion_guard")
+			jupytext = require("pyworks.notebook.jupytext")
+			ui_mod = require("pyworks.ui")
+			guard.force_reset()
+
+			saved.is_installed = jupytext.is_jupytext_installed
+			saved.configure = jupytext.configure_notebook_handler
+			saved.enter_first = ui_mod.enter_first_cell
+			jupytext.is_jupytext_installed = function()
+				return true
+			end
+			jupytext.configure_notebook_handler = function() end
+			ui_mod.enter_first_cell = function() end
+
+			temp_nb = vim.fn.tempname() .. ".ipynb"
+			vim.fn.writefile({ '{"nbformat": 4, "cells": []}' }, temp_nb)
+		end)
+		after_each(function()
+			jupytext.is_jupytext_installed = saved.is_installed
+			jupytext.configure_notebook_handler = saved.configure
+			ui_mod.enter_first_cell = saved.enter_first
+			guard.force_reset()
+			vim.fn.delete(temp_nb)
+		end)
+
+		it("holds the guard during :edit and releases it after", function()
+			local reloaded_while_editing = nil
+			local orig_cmd = vim.cmd
+			vim.cmd = function(...)
+				local a = { ... }
+				if type(a[1]) == "string" and a[1]:find("^edit") then
+					reloaded_while_editing = guard.is_reloading()
+				end
+				return orig_cmd(...)
+			end
+			create._open_and_verify_notebook(temp_nb, "python")
+			vim.cmd = orig_cmd
+
+			assert.is_true(reloaded_while_editing, "guard must be held while editing the notebook")
+			assert.is_false(guard.is_reloading(), "guard must be released after the edits")
+		end)
+
+		it("releases the guard even when the first :edit fails", function()
+			local orig_cmd = vim.cmd
+			vim.cmd = function(...)
+				local a = { ... }
+				if type(a[1]) == "string" and a[1]:find("^edit ") then
+					error("simulated E132")
+				end
+				return orig_cmd(...)
+			end
+			-- should not propagate, and must not strand the guard
+			local ok = pcall(create._open_and_verify_notebook, temp_nb, "python")
+			vim.cmd = orig_cmd
+			assert.is_true(ok)
+			assert.is_false(guard.is_reloading())
+		end)
+	end)
+
 	describe("get_python_version", function()
 		it("should return a version string matching X.Y.Z format", function()
 			local version = create.get_python_version()
