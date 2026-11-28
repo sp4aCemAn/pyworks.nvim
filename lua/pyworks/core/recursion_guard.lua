@@ -10,6 +10,8 @@
 
 local M = {}
 
+local notifications = require("pyworks.core.notifications")
+
 -- Constants
 local DEFAULT_DEBOUNCE_MS = 500
 local DEFAULT_MAX_RECURSION_DEPTH = 3
@@ -47,7 +49,7 @@ function M.can_reload(bufnr)
 
 	-- Check global lock
 	if state.global_reload_in_progress then
-		if vim.g.pyworks_debug then
+		if notifications.is_debug() then
 			vim.notify(
 				string.format("[recursion_guard] Blocked: global reload in progress (depth=%d)", state.recursion_depth),
 				vim.log.levels.DEBUG
@@ -58,7 +60,7 @@ function M.can_reload(bufnr)
 
 	-- Check per-buffer lock
 	if bufnr and state.reloading_buffers[bufnr] then
-		if vim.g.pyworks_debug then
+		if notifications.is_debug() then
 			vim.notify(
 				string.format("[recursion_guard] Blocked: buffer %d already reloading", bufnr),
 				vim.log.levels.DEBUG
@@ -73,7 +75,7 @@ function M.can_reload(bufnr)
 	end
 	local elapsed = now - state.last_reload_time
 	if elapsed < config.debounce_ms then
-		if vim.g.pyworks_debug then
+		if notifications.is_debug() then
 			vim.notify(
 				string.format("[recursion_guard] Blocked: debounce (%dms since last reload)", elapsed),
 				vim.log.levels.DEBUG
@@ -84,9 +86,10 @@ function M.can_reload(bufnr)
 
 	-- Check recursion depth
 	if state.recursion_depth >= config.max_recursion_depth then
-		vim.notify(
-			string.format("[pyworks] Recursion limit reached (%d), aborting reload", state.recursion_depth),
-			vim.log.levels.WARN
+		notifications.notify(
+			string.format("Recursion limit reached (%d), aborting reload", state.recursion_depth),
+			vim.log.levels.WARN,
+			{ action_required = true }
 		)
 		return false
 	end
@@ -115,7 +118,7 @@ function M.begin_reload(bufnr)
 	-- BufWinEnter/BufEnter handlers plus debounce + depth limits are the
 	-- actual E132 protection.
 
-	if vim.g.pyworks_debug then
+	if notifications.is_debug() then
 		vim.notify(
 			string.format("[recursion_guard] Begin reload: bufnr=%s, depth=%d", tostring(bufnr), state.recursion_depth),
 			vim.log.levels.DEBUG
@@ -143,7 +146,7 @@ function M.end_reload(bufnr)
 		state.global_reload_in_progress = false
 	end
 
-	if vim.g.pyworks_debug then
+	if notifications.is_debug() then
 		vim.notify(
 			string.format("[recursion_guard] End reload: bufnr=%s, depth=%d", tostring(bufnr), state.recursion_depth),
 			vim.log.levels.DEBUG
@@ -169,7 +172,7 @@ function M.force_reset()
 	state.recursion_depth = 0
 	state.last_reload_time = 0
 
-	if vim.g.pyworks_debug then
+	if notifications.is_debug() then
 		vim.notify("[recursion_guard] Force reset complete", vim.log.levels.DEBUG)
 	end
 end
