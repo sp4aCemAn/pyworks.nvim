@@ -17,6 +17,62 @@ describe("jupytext", function()
 			assert.is_true(ok)
 			assert.is_boolean(result)
 		end)
+
+		it("caches per PROJECT, not globally (no cross-project masking)", function()
+			-- Regression: the cache key was a single global "jupytext_installed"
+			-- while the probe is project-scoped. Project A's cached `true` masked
+			-- project B (and vice-versa) for the whole 1h TTL. The key is now
+			-- "jupytext_installed_<project_root>".
+			local cache = require("pyworks.core.cache")
+			local utils = require("pyworks.utils")
+			local store = {}
+			local orig = {
+				get = cache.get,
+				set = cache.set,
+				invalidate_pattern = cache.invalidate_pattern,
+				gpp = utils.get_project_paths,
+				exec = vim.fn.executable,
+				isdir = vim.fn.isdirectory,
+				gpfj = jupytext.get_python_for_jupytext,
+			}
+			cache.get = function(k)
+				return store[k]
+			end
+			cache.set = function(k, v)
+				store[k] = v
+			end
+			cache.invalidate_pattern = function() end
+			-- No PATH jupytext, no venv dir, no python fallback -> pure cache path
+			vim.fn.executable = function()
+				return 0
+			end
+			vim.fn.isdirectory = function()
+				return 0
+			end
+			jupytext.get_python_for_jupytext = function()
+				return nil
+			end
+			utils.get_project_paths = function(fp)
+				local root = (fp or "global"):match("^(.-/proj[A-Z]/)")
+				return root or "global", (root or "global/") .. "venv"
+			end
+
+			-- Project A is installed, project B is not. Seed A's per-project key.
+			store["jupytext_installed_/x/projA/"] = true
+			local a = jupytext.is_jupytext_installed("/x/projA/nb.ipynb")
+			local b = jupytext.is_jupytext_installed("/x/projB/nb.ipynb")
+
+			cache.get = orig.get
+			cache.set = orig.set
+			cache.invalidate_pattern = orig.invalidate_pattern
+			utils.get_project_paths = orig.gpp
+			vim.fn.executable = orig.exec
+			vim.fn.isdirectory = orig.isdir
+			jupytext.get_python_for_jupytext = orig.gpfj
+
+			assert.is_true(a, "project A should read its own cached true")
+			assert.is_false(b, "project B must NOT be masked by project A's cache")
+		end)
 	end)
 
 	describe("find_jupytext_cli", function()
