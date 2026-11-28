@@ -35,10 +35,15 @@ local function load_persistent_state()
 	file:close()
 
 	local ok, data = pcall(vim.json.decode, content)
-	if ok then
+	-- vim.json.decode("123") SUCCEEDS returning a number/boolean/string; guard
+	-- the type or M.init's pairs() crashes. On any failure, quarantine the bad
+	-- file (so a later save can't silently clobber recoverable data) and start
+	-- clean.
+	if ok and type(data) == "table" then
 		return data
 	end
 
+	pcall(os.rename, state_file, state_file .. ".corrupt-" .. tostring(os.time()))
 	return {}
 end
 
@@ -58,20 +63,22 @@ local function save_persistent_state()
 		return false
 	end
 
-	-- Write to temp file first (atomic write pattern)
-	local temp_file = state_file .. ".tmp"
+	-- Unique temp name: two Neovim instances sharing stdpath("data") would
+	-- otherwise clobber each other's .tmp and rename a half-written file.
+	local temp_file = vim.fn.tempname() .. ".pyworks_state.tmp"
 	local file = io.open(temp_file, "w")
 	if not file then
 		return false
 	end
 
-	local write_ok = pcall(function()
-		file:write(json_content)
-		file:flush()
-		file:close()
-	end)
+	-- io methods RETURN (nil, err) on failure rather than raising, so pcall
+	-- alone cannot detect a disk-full/partial write. Check the returns and the
+	-- byte count, or a truncated temp file gets renamed over the good state.
+	local write_ok, write_err = file:write(json_content)
+	local flush_ok = file:flush()
+	file:close()
 
-	if not write_ok then
+	if not write_ok or not flush_ok then
 		pcall(os.remove, temp_file)
 		return false
 	end
