@@ -2,9 +2,10 @@ name: Tests
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, linux-fixes]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   test:
@@ -88,7 +89,7 @@ jobs:
 
       - name: Check formatting
         run: |
-          stylua --check lua/ tests/
+          stylua --check lua/ tests/ plugin/
 
       - name: Install Selene
         run: |
