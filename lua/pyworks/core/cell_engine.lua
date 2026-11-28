@@ -196,27 +196,17 @@ function M.toggle_cell_type()
 	if not ensure_modifiable() then
 		return
 	end
-	local pattern = vim_search_pattern()
-	local cell_start = vim.fn.search(pattern, "bcnW")
-	if cell_start == 0 then
+	-- Canonical type comes from the cell model (anchored tag classification),
+	-- never a bare substring match, so a code cell titled e.g.
+	-- "# %% load [markdown] data" is converted rather than mangled, and [raw]
+	-- cells toggle cleanly.
+	local cell = require("pyworks.core.cell_model").cell_at(0)
+	if not cell or cell.marker_line <= 0 or not cell.marker_text then
 		return false
 	end
-	local line = vim.fn.getline(cell_start)
-	local new_line
-	if line:match("%[markdown%]") then
-		-- markdown -> code: strip the tag, keep any title text
-		new_line = (line:gsub("%s*%[markdown%]", "", 1))
-	else
-		-- code -> markdown: insert the tag between marker and title
-		local marker_prefix = vim.pesc(config.cell_marker)
-		local rest = line:match("^" .. marker_prefix .. "%s*(.*)$") or ""
-		if rest ~= "" then
-			new_line = config.cell_marker .. " [markdown] " .. rest
-		else
-			new_line = config.cell_marker .. " [markdown]"
-		end
-	end
-	vim.api.nvim_buf_set_lines(0, cell_start - 1, cell_start, false, { new_line })
+	local new_type = (cell.type == "markdown") and "code" or "markdown"
+	local new_line = require("pyworks.core.cell_model").make_marker_text(cell.marker_text, new_type)
+	vim.api.nvim_buf_set_lines(0, cell.marker_line - 1, cell.marker_line, false, { new_line })
 	return true
 end
 
