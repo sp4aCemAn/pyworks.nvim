@@ -53,6 +53,7 @@ describe("integration", function()
 				"PyworksRunCell",
 				"PyworksRunCellAdvance",
 				"PyworksFormatMarkdownCell",
+				"PyworksDebugExtmarks",
 			}
 
 			for _, cmd in ipairs(expected_commands) do

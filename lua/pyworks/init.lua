@@ -442,6 +442,9 @@ function M.setup(opts)
 		require("pyworks.core.cell_engine").run_cell({ advance = true })
 	end, { desc = "Run current cell and move to next" })
 
+	-- Debug: Molten extmark dump (single registration; was per-FileType in keymaps)
+	require("pyworks.keymaps").register_debug_commands()
+
 	register_manual_commands()
 end
 
