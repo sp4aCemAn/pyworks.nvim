@@ -409,5 +409,6 @@ end, { nargs = "?", desc = "Create new Python .ipynb notebook" })
 
 -- Test hook: the notebook :edit paths must be wrapped in the recursion guard.
 M._open_and_verify_notebook = open_and_verify_notebook
+M._validate_filename = validate_filename
 
 return M

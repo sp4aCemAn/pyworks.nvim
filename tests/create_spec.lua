@@ -96,6 +96,39 @@ describe("commands/create", function()
 		end)
 	end)
 
+	describe("validate_filename", function()
+		-- Security surface: rejects injected chars + traversal BEFORE any FS work.
+		local saved_cwd, scratch
+		before_each(function()
+			saved_cwd = vim.fn.getcwd()
+			scratch = vim.fn.tempname()
+			vim.fn.mkdir(scratch, "p")
+			vim.cmd("cd " .. vim.fn.fnameescape(scratch))
+		end)
+		after_each(function()
+			vim.cmd("cd " .. vim.fn.fnameescape(saved_cwd))
+			vim.fn.delete(scratch, "rf")
+		end)
+
+		it("rejects shell/exfil metacharacters", function()
+			for _, bad in ipairs({ "a<b", "a>b", "a:b", "a|b", "a?b", "a*b", "a\\b" }) do
+				assert.is_nil(create._validate_filename(bad, "py"), "must reject: " .. bad)
+			end
+		end)
+
+		it("rejects directory traversal", function()
+			assert.is_nil(create._validate_filename("../escape", "py"))
+			assert.is_nil(create._validate_filename("a/../b", "py"))
+		end)
+
+		it("appends the extension and absolutizes a valid name", function()
+			local out = create._validate_filename("notebook", "ipynb")
+			assert.is_not_nil(out)
+			assert.is_true(out:match("%.ipynb$") ~= nil)
+			assert.is_true(out:sub(1, 1) == "/", "must be an absolute path")
+		end)
+	end)
+
 	describe("get_python_version", function()
 		it("should return a version string matching X.Y.Z format", function()
 			local version = create.get_python_version()
