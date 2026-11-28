@@ -76,6 +76,40 @@ local default_config = {
 		md_conceal = true, -- hide the markdown "# " comment prefix inline (matchadd concealment)
 		md_fold_default = false, -- collapse markdown cells when a notebook opens (needs folding)
 	},
+	-- Keymap schema: action id -> lhs (prefix-free defaults). Remap any id in
+	-- setup{ keymaps = { ... } } or disable one with `false`. See keymaps.lua.
+	keymaps = {
+		install_missing = "<leader>pi",
+		status = "<leader>ps",
+		run_line = "<leader>jl",
+		run_selection = "<leader>jr",
+		run_cell_advance = "<leader>jj",
+		run_cell = "<leader>jk",
+		run_all = "<leader>jR",
+		select_cell = "<leader>jv",
+		goto_cell = "<leader>jg",
+		clear_output = "<leader>jd",
+		insert_cell_above = "<leader>ja",
+		insert_cell_below = "<leader>jb",
+		insert_md_above = "<leader>jA",
+		insert_md_below = "<leader>jB",
+		toggle_cell_type = "<leader>jt",
+		merge_cell_below = "<leader>jJ",
+		split_cell = "<leader>js",
+		fold_toggle = "<leader>jf",
+		collapse_cell = "<leader>jc",
+		collapse_all = "<leader>jC",
+		expand_cell = "<leader>je",
+		expand_all = "<leader>jE",
+		number_cells = "<leader>jn",
+		format_markdown = "<leader>jm",
+		next_cell = "<leader>j]",
+		prev_cell = "<leader>j[",
+		kernel_init = "<leader>mi",
+		kernel_restart = "<leader>mr",
+		kernel_interrupt = "<leader>mx",
+		kernel_info = "<leader>mI",
+	},
 }
 
 -- Plugin configuration
@@ -330,10 +364,9 @@ function M.setup(opts)
 		M.configure_dependencies(opts)
 	end, PLUGIN_LOAD_DELAY_MS)
 
-	-- Add helpful keymaps
+	-- Add helpful keymaps (config-driven: see default_config.keymaps + keymaps.lua)
 	if not opts.skip_keymaps then
-		vim.keymap.set("n", "<leader>pi", "<cmd>PyworksSync<cr>", { desc = "Pyworks: Install missing packages" })
-		vim.keymap.set("n", "<leader>ps", "<cmd>PyworksStatus<cr>", { desc = "Pyworks: Show status" })
+		require("pyworks.keymaps").setup_global_keymaps()
 	end
 
 	-- Validate user config before merging (warns on type mismatches)
