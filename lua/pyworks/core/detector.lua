@@ -12,11 +12,6 @@ local utils = require("pyworks.utils")
 local KERNEL_LIST_TIMEOUT_MS = 10000 -- 10 seconds for kernel listing
 local KERNEL_CREATE_TIMEOUT_MS = 30000 -- 30 seconds for kernel creation
 
--- Language detection for notebooks (pyworks only supports Python)
-local function detect_notebook_language(_filepath)
-	return "python"
-end
-
 -- Main file handler
 function M.on_file_open(filepath)
 	-- Validate and ensure absolute filepath
@@ -491,7 +486,6 @@ M.get_kernel_for_language = get_kernel_for_language
 -- Test hooks (private-function convention: M._name)
 M._match_kernel_in_specs = match_kernel_in_specs
 M._find_python_in_venv = find_python_in_venv
-M._fetch_kernelspecs = fetch_kernelspecs
 M._auto_init_molten = auto_init_molten
 M._ensure_jupyter_runtime_dir = ensure_jupyter_runtime_dir
 -- Public: called from setup() so the runtime dir exists before ANY
@@ -500,7 +494,5 @@ M._ensure_jupyter_runtime_dir = ensure_jupyter_runtime_dir
 M.ensure_jupyter_runtime_dir = function()
 	return ensure_jupyter_runtime_dir()
 end
--- Export for testing
-M.detect_notebook_language = detect_notebook_language
 
 return M

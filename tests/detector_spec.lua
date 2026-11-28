@@ -258,60 +258,6 @@ describe("detector", function()
 		end)
 	end)
 
-	describe("detect_notebook_language", function()
-		it("should detect Python from notebook metadata", function()
-			local temp_file = vim.fn.tempname() .. ".ipynb"
-			local notebook_content = vim.fn.json_encode({
-				metadata = {
-					kernelspec = {
-						language = "python",
-						name = "python3",
-					},
-				},
-				cells = {},
-			})
-			vim.fn.writefile({ notebook_content }, temp_file)
-
-			-- Open in buffer
-			vim.cmd("edit " .. temp_file)
-
-			local language = detector.detect_notebook_language(temp_file)
-
-			assert.equals("python", language)
-
-			vim.cmd("bdelete!")
-			vim.fn.delete(temp_file)
-		end)
-
-		it("should default to python for notebooks without metadata", function()
-			local temp_file = vim.fn.tempname() .. ".ipynb"
-			vim.fn.writefile({ '{"cells": []}' }, temp_file)
-
-			vim.cmd("edit " .. temp_file)
-			local language = detector.detect_notebook_language(temp_file)
-
-			-- Should default to python
-			assert.equals("python", language)
-
-			vim.cmd("bdelete!")
-			vim.fn.delete(temp_file)
-		end)
-
-		it("should handle malformed JSON gracefully", function()
-			local temp_file = vim.fn.tempname() .. ".ipynb"
-			vim.fn.writefile({ "not valid json" }, temp_file)
-
-			vim.cmd("edit " .. temp_file)
-			local language = detector.detect_notebook_language(temp_file)
-
-			-- Should fall back to python
-			assert.equals("python", language)
-
-			vim.cmd("bdelete!")
-			vim.fn.delete(temp_file)
-		end)
-	end)
-
 	describe("auto_init_molten", function()
 		local cache = require("pyworks.core.cache")
 		local stub
