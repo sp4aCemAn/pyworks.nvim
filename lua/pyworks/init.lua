@@ -177,27 +177,41 @@ local function validate_config(user_opts)
 	end
 end
 
+-- Set a molten global ONLY when the user hasn't set their own value.
+-- configure_dependencies runs at setup()+100ms; blanket-assigning here
+-- STOMPED the user's tuned moltin.lua values (molten_virt_lines_off_by_1,
+-- molten_auto_open_output, output sizes...) — the v0.4.1 image-overlap and
+-- image-persistence reports both traced back to this (live bugs
+-- 2026-11-27).
+local function set_default_molten_opt(name, value)
+	if vim.g[name] == nil then
+		vim.g[name] = value
+	end
+end
+
 -- Auto-configure external dependencies with proven settings
 function M.configure_dependencies(opts)
 	opts = opts or {}
 
 	-- Configure Molten with optimal settings (only if molten is available)
 	if not opts.skip_molten and vim.fn.exists(":MoltenInit") == 2 then
-		vim.g.molten_image_provider = "image.nvim"
-		vim.g.molten_auto_open_output = true
-		vim.g.molten_virt_text_output = true
-		vim.g.molten_virt_lines_off_by_1 = false
-		vim.g.molten_output_win_max_height = 40
-		vim.g.molten_virt_text_max_lines = (opts.molten and opts.molten.virt_text_max_lines)
-			or default_config.molten.virt_text_max_lines
-		vim.g.molten_output_win_max_width = 999999
-		vim.g.molten_output_crop_border = true
-		vim.g.molten_wrap_output = true
-		vim.g.molten_output_show_more = true
-		vim.g.molten_output_win_border = "rounded"
-		vim.g.molten_auto_open_html_in_browser = false
-		vim.g.molten_auto_image_popup = false
-		vim.g.molten_tick_rate = 100
+		set_default_molten_opt("molten_image_provider", "image.nvim")
+		set_default_molten_opt("molten_auto_open_output", true)
+		set_default_molten_opt("molten_virt_text_output", true)
+		set_default_molten_opt("molten_virt_lines_off_by_1", false)
+		set_default_molten_opt("molten_output_win_max_height", 40)
+		set_default_molten_opt(
+			"molten_virt_text_max_lines",
+			(opts.molten and opts.molten.virt_text_max_lines) or default_config.molten.virt_text_max_lines
+		)
+		set_default_molten_opt("molten_output_win_max_width", 999999)
+		set_default_molten_opt("molten_output_crop_border", true)
+		set_default_molten_opt("molten_wrap_output", true)
+		set_default_molten_opt("molten_output_show_more", true)
+		set_default_molten_opt("molten_output_win_border", "rounded")
+		set_default_molten_opt("molten_auto_open_html_in_browser", false)
+		set_default_molten_opt("molten_auto_image_popup", false)
+		set_default_molten_opt("molten_tick_rate", 100)
 
 		-- After kernel is ready, configure pandas to use full terminal width.
 		-- Own augroup with clear=true: configure_dependencies is a public
@@ -228,10 +242,37 @@ function M.configure_dependencies(opts)
 		jupytext_module.configure_notebook_handler()
 	end
 
-	-- Configure image.nvim with optimal settings
+	-- Configure image.nvim with optimal settings — but NEVER stomp a
+	-- user-provided setup: if image.nvim is wired through lazy with the
+	-- user's own `config`/`opts`, theirs must win (same rule as
+	-- dependencies.lua's fix path; the v0.4.1 persistence/overlap reports
+	-- traced back to pyworks overwriting tuned options here).
 	if not opts.skip_image then
+		local user_configured = false
+		local lazy_ok, lazy = pcall(require, "lazy.core.config")
+		if lazy_ok and lazy.plugins then
+			for _, spec in pairs(lazy.plugins) do
+				if spec and (spec.name == "image.nvim" or tostring(spec[1]):match("image%.nvim$")) then
+					if spec.config ~= nil or spec.opts ~= nil then
+						user_configured = true
+					end
+					break
+				end
+			end
+		end
+
+		if user_configured then
+			-- The user owns image.nvim; leave it alone.
+			return
+		end
+
 		local ok, image = pcall(require, "image")
 		if ok then
+			-- Already set up by the user before pyworks loaded (their own
+			-- `config` function ran): re-setup would reset their options.
+			if image.state and image.state.backend then
+				return
+			end
 			local backend = opts.image_backend or "kitty" -- Default to kitty
 			image.setup({
 				backend = backend,
@@ -269,10 +310,13 @@ function M.setup(opts)
 	end
 
 	-- Set molten globals early so they are available before kernel init.
-	-- These must be set before MoltenInit reads them.
-	vim.g.molten_virt_text_max_lines = (opts.molten and opts.molten.virt_text_max_lines)
-		or default_config.molten.virt_text_max_lines
-	vim.g.molten_output_win_max_width = 999999
+	-- These must be set before MoltenInit reads them. Defaults only: the
+	-- user's own moltin init must win (see configure_dependencies).
+	set_default_molten_opt(
+		"molten_virt_text_max_lines",
+		(opts.molten and opts.molten.virt_text_max_lines) or default_config.molten.virt_text_max_lines
+	)
+	set_default_molten_opt("molten_output_win_max_width", 999999)
 
 	-- Ensure all dependencies are installed and configured
 	-- This handles molten-nvim, image.nvim, and jupytext CLI automatically

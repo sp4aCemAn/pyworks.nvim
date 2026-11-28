@@ -35,7 +35,6 @@ describe("pyworks", function()
 
 		it("should not error when called with nil", function()
 			local pyworks = require("pyworks")
-
 			local ok, err = pcall(function()
 				pyworks.setup(nil)
 			end)
@@ -243,6 +242,90 @@ describe("pyworks", function()
 				end
 			end
 			assert.is_true(found, "expected a config warning mentioning packages.sync_scope")
+		end)
+	end)
+
+	describe("user config is never stomped (v0.4.1 no-stomp contract)", function()
+		local saved_g = {}
+		local notify_orig
+
+		before_each(function()
+			saved_g = {}
+			for _, name in ipairs({
+				"molten_image_provider",
+				"molten_auto_open_output",
+				"molten_virt_lines_off_by_1",
+				"molten_output_win_max_height",
+				"molten_virt_text_max_lines",
+				"molten_output_win_max_width",
+			}) do
+				saved_g[name] = vim.g[name]
+			end
+			notify_orig = vim.notify
+		end)
+
+		after_each(function()
+			for name, value in pairs(saved_g) do
+				vim.g[name] = value
+			end
+			vim.notify = notify_orig
+		end)
+
+		it("configure_dependencies keeps pre-set molten globals", function()
+			local pyworks = require("pyworks")
+			vim.g.molten_auto_open_output = false -- user tuned this
+			vim.g.molten_virt_lines_off_by_1 = true -- user tuned this (image overlap)
+			vim.g.molten_output_win_max_height = 20
+
+			pyworks.configure_dependencies({ skip_image = true, skip_jupytext = true })
+
+			assert.is_false(vim.g.molten_auto_open_output, "user value must survive")
+			assert.is_true(vim.g.molten_virt_lines_off_by_1, "user value must survive")
+			assert.equals(20, vim.g.molten_output_win_max_height, "user value must survive")
+		end)
+
+		it("configure_dependencies fills unset molten globals with defaults", function()
+			-- The molten block only runs when Molten is present; stub the
+			-- remote command like detector_spec does for MoltenInit. Nil the
+			-- globals first: earlier setup() tests leak deferred
+			-- configure_dependencies runs and cross-test global state.
+			vim.api.nvim_create_user_command("MoltenInit", function() end, { nargs = "?" })
+			vim.g.molten_image_provider = nil
+			vim.g.molten_output_win_max_height = nil
+
+			local pyworks = require("pyworks")
+			pyworks.configure_dependencies({ skip_image = true, skip_jupytext = true })
+
+			pcall(vim.api.nvim_del_user_command, "MoltenInit")
+
+			assert.equals("image.nvim", vim.g.molten_image_provider)
+			assert.equals(40, vim.g.molten_output_win_max_height)
+		end)
+
+		it("skips image.nvim setup when the user has their own lazy config", function()
+			-- Fake lazy's plugin registry with a user-spec that carries its
+			-- own `config` — exactly what a real image.lua spec looks like.
+			package.loaded["lazy.core.config"] = {
+				plugins = {
+					["image.nvim"] = { "3rd/image.nvim", config = function() end },
+				},
+			}
+
+			local setup_calls = 0
+			package.loaded["image"] = {
+				state = nil,
+				setup = function()
+					setup_calls = setup_calls + 1
+				end,
+			}
+
+			local pyworks = require("pyworks")
+			pyworks.configure_dependencies({ skip_molten = true, skip_jupytext = true })
+
+			package.loaded["lazy.core.config"] = nil
+			package.loaded["image"] = nil
+
+			assert.equals(0, setup_calls, "pyworks must not re-setup a user-configured image.nvim")
 		end)
 	end)
 end)
