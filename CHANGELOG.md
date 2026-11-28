@@ -6,6 +6,14 @@ All notable changes to pyworks.nvim will be documented in this file.
 
 ### Added
 
+- **Configurable keymap schema**: every `<leader>j*`/`<leader>m*` binding is now
+  addressed by a stable action id and remappable/disable-able through
+  `setup({ keymaps = { <id> = "<lhs>" } })` (set an id to `false` to drop it).
+  Defaults were rechosen to be **prefix-free**, ending the old `timeoutlen`
+  shadowing: `<leader>jf` (fold) is no longer shadowed by a format alias, and
+  insert-markdown moved from `<leader>jma`/`<leader>jmb` to `<leader>jA`/`<leader>jB`
+  so `<leader>jm` (format markdown) resolves instantly. See `doc/pyworks.txt`.
+
 - **Pip option-lookalike names rejected** (security): package names that
   are charset-valid but spell a pip option without its leading dashes
   (`extra-index-url`, `find-links`, `trusted-host`, …) are now rejected
@@ -18,6 +26,33 @@ All notable changes to pyworks.nvim will be documented in this file.
 
 ### Fixed
 
+- **`:PyworksReloadNotebook!` actually forces**: the bang was compared to the
+  string `"!"` but `ev.bang` is a boolean for Lua command callbacks, so the
+  force path never ran and an edited buffer was silently refused.
+- **run-all no longer stalls 30s on fast cells**: the `Out[N]: ✓ Done` completion
+  baseline was sampled *after* dispatch + the cursor move, so a cell whose output
+  landed during the event flush set the baseline to that very output and the
+  poll never saw a new one. The counter is now snapshotted before dispatch.
+- **Toggle cell type no longer mangles marker titles**: a code cell titled e.g.
+  `# %% load [markdown] data` was treated as markdown and had the literal
+  `[markdown]` stripped from its title; type is now classified by an anchored
+  tag after the marker via `cell_model`.
+- **jupytext availability cached per project**: the single global
+  `jupytext_installed` key masked one project's answer for another for the whole
+  1h TTL; the key is now project-scoped and callers pass the real filepath.
+- **Turning `notebooks.md_conceal` off restores window options**: the
+  disable path dropped the match but left `conceallevel=2`/`concealcursor`
+  applied (and a stale state that skipped re-init on re-enable).
+- **`install_essentials` validates package names** before reaching pip (the
+  last exec path that bypassed the validator), and **`python.use_uv = false`
+  is now honored** for venv creation (previously ignored — uv was used whenever
+  installed).
+- **`:PyworksNewPythonNotebook` notebook `:edit` runs under the recursion
+  guard** (was the un-guarded, un-`pcall`'d `:edit` the E132 doctrine forbids).
+- **State persistence hardened**: disk-full/partial writes no longer rename a
+  truncated temp over good state (write/flush returns are checked), the temp
+  name is unique per instance, a non-table JSON payload no longer crashes
+  `init()`, and an undecodable file is quarantined rather than silently wiped.
 - **pyworks no longer overwrites user-tuned Molten/image.nvim
   configuration**: `configure_dependencies` blanket-assigned every
   `molten_*` global and re-ran `image.setup()` ~100ms after startup,
@@ -67,6 +102,19 @@ All notable changes to pyworks.nvim will be documented in this file.
   auto notebook-open path is now short, cached, and documented.
 
 ### Changed
+
+- **Default keymaps reorganized to avoid prefix collisions**: insert-markdown
+  moved from `<leader>jma`/`<leader>jmb` to `<leader>jA`/`<leader>jB`, and the
+  `<leader>jfm` format alias was removed (it shadowed `<leader>jf` fold toggle).
+  All bindings are now remappable via `setup({ keymaps = { ... } })`.
+- **Debug output unified**: `notifications.debug_mode` (config) and the legacy
+  `vim.g.pyworks_debug` global are now a single switch (`notifications.is_debug()`);
+  subsystem debug prints route through `core/notifications` with one consistent
+  `[Pyworks]` prefix.
+- **Dead code removed**: `detector.detect_notebook_language` (constant stub),
+  10 unreferenced `utils` helpers, `jupytext` legacy aliases, 4 cache TTL keys
+  with no writer, and several unused `M._*` test hooks. Selene `unused_variable`
+  is set to `allow`, so this cleanup is manual by design.
 
 - **Project detection no longer falls back to cwd for bad
   filepaths** (`utils.get_project_paths`): a directory path anchors at
