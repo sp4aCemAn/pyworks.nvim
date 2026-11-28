@@ -51,6 +51,19 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
   `register_molten` now reports the pynvim blocker honestly, latches its
   attempt flag only on success, and returns in-flight success on repeat
   checks. `:MoltenInit` verified present in a fresh headless session.
+- **Images in tmux+toolbox fixed (2026-11-27, user-live)**: chain was
+  Ghostty (kitty-graphics OK) → tmux (allow-passthrough already ON) →
+  toolbox container → nvim. The toolbox strips the TMUX env var, so
+  image.nvim (`utils/tmux.lua: is_tmux = vim.env.TMUX ~= nil`) sent RAW
+  kitty sequences that tmux ate. Fix in user's options.lua: when
+  TERM=tmux-256color and TMUX missing, inject a SOCKET-SHAPED marker
+  ("/tmp/tmux-<uid>/default,0,main,0") — socket-shaped because
+  image.nvim shells out to the tmux CLI (passthrough check + pane
+  geometry) and the CLI parses the first field as the socket path; the
+  host socket is reachable from the container. A bare marker string
+  ("toolbox-passthrough") BREAKS has_passthrough — first attempt
+  failed exactly that way. Verified headlessly: is_tmux + has_passthrough
+  + pane_position all green under TERM=tmux-256color.
 - **MoltenInit ENOENT fixed (2026-11-27 23:16, user-live)**: every
   :MoltenInit failed with `[Errno 2] .../jupyter/runtime/kernel-<id>.json`
   — the runtime DIR never existed (jupyter_client 8.x doesn't mkdir it;
