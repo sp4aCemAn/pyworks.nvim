@@ -81,7 +81,7 @@ end
 function M.handle_notebook(filepath)
 	-- Step 1: Ensure jupytext is available
 	local notebook = require("pyworks.notebook.jupytext")
-	if not notebook.ensure_jupytext() then
+	if not notebook.ensure_jupytext(filepath) then
 		-- Get project info for better instructions
 		local project_dir, venv_path = utils.get_project_paths(filepath)
 		local project_type = utils.detect_project_type(project_dir)

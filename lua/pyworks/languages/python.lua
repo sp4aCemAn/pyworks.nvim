@@ -739,7 +739,7 @@ function M.handle_file(filepath, opts)
 	-- If it's a notebook, ensure jupytext
 	if opts.is_notebook then
 		local jupytext = require("pyworks.notebook.jupytext")
-		jupytext.ensure_jupytext()
+		jupytext.ensure_jupytext(filepath)
 	end
 end
 
