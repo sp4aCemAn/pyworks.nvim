@@ -18,6 +18,15 @@ All notable changes to pyworks.nvim will be documented in this file.
 
 ### Fixed
 
+- **pyworks no longer overwrites user-tuned Molten/image.nvim
+  configuration**: `configure_dependencies` blanket-assigned every
+  `molten_*` global and re-ran `image.setup()` ~100ms after startup,
+  silently replacing values users set in their own config (e.g.
+  `molten_virt_lines_off_by_1`, `molten_auto_open_output`, image.nvim's
+  `window_overlap_clear_enabled` / `tmux_show_only_in_active_window`).
+  Molten globals now apply as defaults-only (set when unset), and
+  image.nvim setup is skipped entirely when the user's lazy spec has
+  its own `config`/`opts`.
 - **`:MoltenInit` no longer fails with `[Errno 2] .../jupyter/runtime/
   kernel-<id>.json` on fresh machines**: Molten's kernel startup writes
   its client connection file into `~/.local/share/jupyter/runtime`, and
