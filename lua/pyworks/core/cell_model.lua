@@ -189,4 +189,27 @@ function M.markdown_regions(bufnr)
 	return regions
 end
 
+-- Build a marker line of `new_type` from an existing marker line, preserving
+-- any title text. The single owner of the type-tag grammar so callers never
+-- re-implement the anchored strip/insert (a bare substring match would mangle
+-- code cells titled e.g. "# %% load [markdown] data"). new_type: code|markdown|raw.
+function M.make_marker_text(marker_text, new_type)
+	vim.validate({
+		marker_text = { marker_text, "string" },
+		new_type = { new_type, "string" },
+	})
+	local marker = config_cell_marker()
+	-- Strip only an existing type tag that DIRECTLY follows the marker, so a
+	-- title containing "[markdown]" later on survives untouched.
+	local body = marker_text:sub(#marker + 1)
+	body = body:gsub("^%s*%[markdown%]", "")
+	body = body:gsub("^%s*%[raw%]", "")
+	body = body:gsub("^%s+", "")
+	local tag = (new_type == "markdown" and " [markdown]") or (new_type == "raw" and " [raw]") or ""
+	if body ~= "" then
+		return marker .. tag .. " " .. body
+	end
+	return marker .. tag
+end
+
 return M
