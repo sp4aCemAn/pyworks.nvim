@@ -78,4 +78,62 @@ describe("dependencies", function()
 			assert.truthy(info:match("may not work"))
 		end)
 	end)
+
+	describe("register_molten", function()
+		-- register_molten shells out to the python host via
+		-- utils.system_with_timeout; stub it to control the pynvim probe.
+		local utils
+		local orig_probe
+
+		local function stub_pynvim(ok)
+			utils.system_with_timeout = function(cmd, _timeout)
+				if cmd[2] == "-c" and cmd[3] == "import pynvim" then
+					return ok, ok and "pynvim ok" or "ModuleNotFoundError: No module named 'pynvim'"
+				end
+				return true, ""
+			end
+		end
+
+		before_each(function()
+			package.loaded["pyworks.dependencies"] = nil
+			dependencies = require("pyworks.dependencies")
+			utils = require("pyworks.utils")
+			orig_probe = utils.system_with_timeout
+			vim.g.pyworks_molten_registration_attempted = nil
+		end)
+
+		after_each(function()
+			utils.system_with_timeout = orig_probe
+			vim.g.pyworks_molten_registration_attempted = nil
+		end)
+
+		it("fails WITHOUT latching the attempt flag when pynvim is missing", function()
+			stub_pynvim(false)
+
+			local ok = dependencies.register_molten()
+
+			assert.is_false(ok)
+			assert.is_nil(
+				vim.g.pyworks_molten_registration_attempted,
+				"a failed probe must not latch the one-shot flag — a mid-session pynvim install must be picked up"
+			)
+		end)
+
+		it("schedules registration exactly once when pynvim works", function()
+			stub_pynvim(true)
+
+			assert.is_true(dependencies.register_molten())
+			assert.is_true(vim.g.pyworks_molten_registration_attempted)
+		end)
+
+		it("treats a repeat call as in-flight success, not failure", function()
+			-- The old behavior returned FALSE here, which the dependency
+			-- fixer surfaced as "Molten registration failed" — a spurious
+			-- error on every second check in a session.
+			stub_pynvim(true)
+			vim.g.pyworks_molten_registration_attempted = true
+
+			assert.is_true(dependencies.register_molten())
+		end)
+	end)
 end)

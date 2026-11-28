@@ -58,6 +58,9 @@ function M.ensure_dependencies()
 	local issues = {}
 	local actions_taken = {}
 	local needs_restart = false
+	-- True only when an actual lazy PLUGIN is missing — the only failure
+	-- class ":Lazy sync" can fix (captured by the fix() closures below).
+	local needs_lazy_sync = false
 
 	-- Define all required dependencies and their checks
 	local dependencies = {
@@ -75,6 +78,7 @@ function M.ensure_dependencies()
 			fix = function()
 				if not utils.is_plugin_installed("molten-nvim") then
 					table.insert(issues, "Molten not installed")
+					needs_lazy_sync = true
 					return false
 				end
 				if vim.fn.exists(":MoltenInit") ~= 2 then
@@ -83,7 +87,10 @@ function M.ensure_dependencies()
 						needs_restart = true
 						return true
 					else
-						table.insert(issues, "Molten registration failed")
+						-- register_molten already notified the SPECIFIC blocker
+						-- (pynvim missing for the python host); the issue list
+						-- must not blame Lazy for a pip-package problem.
+						table.insert(issues, "Molten: pynvim missing for python host (see notice)")
 						return false
 					end
 				end
@@ -131,6 +138,7 @@ function M.ensure_dependencies()
 			fix = function()
 				if not utils.is_plugin_installed("image.nvim") then
 					table.insert(issues, "Image.nvim not installed")
+					needs_lazy_sync = true
 					return false
 				end
 
@@ -197,6 +205,7 @@ function M.ensure_dependencies()
 
 	-- Check all dependencies
 	local all_ok = true
+	local needs_lazy_sync = false
 	for _, dep in ipairs(dependencies) do
 		local ok, issue = dep.check()
 		if not ok then
@@ -208,9 +217,14 @@ function M.ensure_dependencies()
 
 	-- Report status with separated notifications for clarity
 	if #issues > 0 then
-		-- Critical issues that need manual intervention
-		local msg =
-			string.format("Pyworks: Missing dependencies - %s\nRun :Lazy sync to install", table.concat(issues, ", "))
+		-- Critical issues that need manual intervention. "Run :Lazy sync"
+		-- only when an actual PLUGIN is missing — a pynvim/registration
+		-- problem is a pip-package problem and Lazy cannot fix it
+		-- (v0.4.1: the old message blamed Lazy for every failure mode).
+		local msg = string.format("Pyworks: Missing dependencies - %s", table.concat(issues, ", "))
+		if needs_lazy_sync then
+			msg = msg .. "\nRun :Lazy sync to install"
+		end
 		vim.notify(msg, vim.log.levels.ERROR)
 	elseif #actions_taken > 0 and needs_restart then
 		-- Only show configuration message if restart is needed (first-time setup)
@@ -229,36 +243,58 @@ function M.ensure_dependencies()
 	return all_ok
 end
 
--- Register Molten remote plugin
+-- Register Molten remote plugin.
+--
+-- The registration chain (each step failed independently once):
+--   1. pynvim importable by the python HOST interpreter (vim.g
+--      .python3_host_prog; pyworks installs pynvim only into PROJECT
+--      venvs, never into the host)
+--   2. :UpdateRemotePlugins scans runtimepath and writes the manifest
+--      (lazy.nvim keeps ft-gated plugins OFF rtp until loaded — a build
+--      step run while pynvim was missing silently produced an EMPTY
+--      manifest, and nothing re-runs it later)
+--   3. RESTART so the manifest's commands exist.
+--
+-- v0.4.1 honesty fixes: the pynvim failure says WHAT is missing and HOW
+-- to fix it (never "run :Lazy sync"), and the attempt flag is set only
+-- on SUCCESS so a mid-session pynvim install is picked up on the next
+-- check. Returns true when registration is done or already scheduled.
 function M.register_molten()
-	-- Use the Python host that pyworks has configured
 	local python_cmd = vim.g.python3_host_prog or "python3"
 
 	-- Check if pynvim is available (30s timeout: a hung python host must
 	-- not freeze the editor indefinitely)
-	local success, _, _ = require("pyworks.utils").system_with_timeout({ python_cmd, "-c", "import pynvim" }, 30000)
+	local success = require("pyworks.utils").system_with_timeout({ python_cmd, "-c", "import pynvim" }, 30000)
 
 	if not success then
-		-- pynvim not installed - will be handled by pyworks essentials
+		vim.notify(
+			string.format(
+				"[Pyworks] Molten registration blocked: pynvim is not importable by python host '%s'."
+					.. " Install it there (e.g. %s -m pip install --user pynvim),"
+					.. " then run :UpdateRemotePlugins and restart Neovim.",
+				python_cmd,
+				python_cmd
+			),
+			vim.log.levels.ERROR
+		)
 		return false
 	end
 
-	-- pynvim is installed - check if we've already attempted registration this session
-	if not vim.g.pyworks_molten_registration_attempted then
-		vim.g.pyworks_molten_registration_attempted = true
-
-		vim.schedule(function()
-			-- Run UpdateRemotePlugins
-			local success, err = pcall(vim.cmd, "UpdateRemotePlugins")
-
-			if not success then
-				vim.notify("Failed to register Molten: " .. tostring(err), vim.log.levels.ERROR)
-			end
-		end)
-		return true
+	-- pynvim works - check if we've already scheduled registration this session
+	if vim.g.pyworks_molten_registration_attempted then
+		return true -- scheduled earlier; takes effect after restart
 	end
+	vim.g.pyworks_molten_registration_attempted = true
 
-	return false
+	vim.schedule(function()
+		-- Run UpdateRemotePlugins
+		local ok, err = pcall(vim.cmd, "UpdateRemotePlugins")
+
+		if not ok then
+			vim.notify("Failed to register Molten: " .. tostring(err), vim.log.levels.ERROR)
+		end
+	end)
+	return true
 end
 
 -- Health check for dependencies
