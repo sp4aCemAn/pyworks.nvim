@@ -19,8 +19,10 @@ describe("hermeticity canary", function()
 		-- ~/.local/share/nvim/pyworks_state.json.
 		assert.is_not_nil(vim.env.XDG_DATA_HOME, "XDG_DATA_HOME must be redirected for tests")
 		local data = vim.fn.stdpath("data")
-		assert.is_true(data:sub(1, #vim.env.XDG_DATA_HOME) == vim.env.XDG_DATA_HOME,
-			"stdpath('data') must resolve under the isolated XDG_DATA_HOME, got: " .. data)
+		assert.is_true(
+			data:sub(1, #vim.env.XDG_DATA_HOME) == vim.env.XDG_DATA_HOME,
+			"stdpath('data') must resolve under the isolated XDG_DATA_HOME, got: " .. data
+		)
 		-- And NOT the developer's home directory.
 		assert.is_nil(data:match(vim.fn.expand("~")))
 	end)
