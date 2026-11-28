@@ -30,6 +30,13 @@ local function mark_initialized(context)
 	state.set(state.KEYS.INITIALIZED .. context, true)
 end
 
+-- Debug switch, unified: on via either the notifications.debug_mode config OR the
+-- legacy vim.g.pyworks_debug global (documented in doc/pyworks.txt). Library code
+-- should consult this instead of reading vim.g.pyworks_debug directly.
+local function is_debug()
+	return config.debug_mode == true or vim.g.pyworks_debug == true or vim.g.pyworks_debug == 1
+end
+
 -- Check if we should suppress duplicate notifications
 local function should_suppress(message)
 	local now = vim.uv.now()
@@ -81,7 +88,7 @@ function M.notify(message, level, options)
 	level = level or vim.log.levels.INFO
 
 	-- Debug mode - always show (bypasses dedup: each occurrence is shown)
-	if config.debug_mode then
+	if is_debug() then
 		vim.notify("[Pyworks] " .. message, level)
 		return
 	end
@@ -281,6 +288,23 @@ end
 function M.set_debug(enabled)
 	vim.validate({ enabled = { enabled, "boolean" } })
 	config.debug_mode = enabled
+end
+
+-- Unified debug predicate (config.debug_mode OR vim.g.pyworks_debug). Library
+-- code uses this instead of reading vim.g.pyworks_debug directly.
+function M.is_debug()
+	vim.validate({})
+	return is_debug()
+end
+
+-- Debug-only notification. No-ops unless the debug switch is on; does not touch
+-- the dedup history (debug lines are intentionally every-occurrence).
+function M.debug(message)
+	vim.validate({ message = { message, "string" } })
+	if not is_debug() then
+		return
+	end
+	vim.notify("[Pyworks] " .. message, vim.log.levels.DEBUG)
 end
 
 function M.get_history()
