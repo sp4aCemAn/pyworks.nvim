@@ -8,6 +8,7 @@ local error_handler = require("pyworks.core.error_handler")
 local jupytext = require("pyworks.notebook.jupytext")
 local notifications = require("pyworks.core.notifications")
 local python = require("pyworks.languages.python")
+local recursion_guard = require("pyworks.core.recursion_guard")
 local ui = require("pyworks.ui")
 local utils = require("pyworks.utils")
 
@@ -153,7 +154,6 @@ local function generate_cell_id()
 end
 
 M.generate_cell_id = generate_cell_id
-
 local function get_python_version()
 	local success, output, _ = utils.system_with_timeout({ "python3", "--version" }, 5000)
 	if success then
@@ -225,8 +225,16 @@ local function open_and_verify_notebook(filename, language)
 		return true
 	end
 
+	-- Any :edit of a notebook buffer MUST run under the recursion guard: the
+	-- BufReadCmd -> jupytext conversion -> MoltenTick chain deadlocks with E132
+	-- otherwise (AGENTS gotcha). Hold one guard across both edits and release
+	-- it always, even on the error path.
+	local target = vim.fn.bufnr(vim.fn.fnamemodify(filename, ":p"))
+	local release = recursion_guard.begin_reload(target >= 0 and target or nil)
+
 	local open_ok, open_err = pcall(vim.cmd, "edit " .. vim.fn.fnameescape(filename))
 	if not open_ok then
+		release()
 		vim.notify("Notebook created but failed to open: " .. (open_err or "unknown error"), vim.log.levels.WARN)
 		vim.notify("You can open it manually: " .. filename, vim.log.levels.INFO)
 		return true
@@ -236,7 +244,7 @@ local function open_and_verify_notebook(filename, language)
 	local first_line = vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] or ""
 	if first_line:match("^%s*{") then
 		jupytext.configure_notebook_handler()
-		vim.cmd("edit!")
+		pcall(vim.cmd, "edit!")
 		local check_line = vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] or ""
 		if check_line:match("^%s*{") then
 			vim.notify("Notebook showing as JSON. Try :edit! to reload.", vim.log.levels.WARN)
@@ -246,6 +254,8 @@ local function open_and_verify_notebook(filename, language)
 	else
 		ui.enter_first_cell({ insert_mode = false })
 	end
+
+	release()
 	vim.notify("Created " .. language .. " notebook: " .. filename, vim.log.levels.INFO)
 	return true
 end
@@ -396,5 +406,8 @@ vim.api.nvim_create_user_command("PyworksNewPythonNotebook", function(opts)
 
 	do_create_notebook(filename)
 end, { nargs = "?", desc = "Create new Python .ipynb notebook" })
+
+-- Test hook: the notebook :edit paths must be wrapped in the recursion guard.
+M._open_and_verify_notebook = open_and_verify_notebook
 
 return M
