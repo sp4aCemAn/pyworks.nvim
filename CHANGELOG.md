@@ -18,6 +18,13 @@ All notable changes to pyworks.nvim will be documented in this file.
 
 ### Fixed
 
+- **Notebooks no longer reopen as a blank locked buffer**: a notebook
+  whose conversion had failed once (JSON fallback view, `modifiable`
+  locked) stayed BLANK on every subsequent open — `:edit` wipes the
+  buffer, `BufReadCmd` refires, and the fallback's `set_lines` failed on
+  the surviving lock. `read_notebook` now unlocks before any content
+  write and re-locks only after content is in place; regression tests
+  cover both the locked-reopen and the error-fallback paths.
 - **Molten registration failures are reported honestly** (v0.4.1
   dependency surface): "Molten registration failed" previously blamed
   `:Lazy sync` for what is usually a missing `pynvim` in the python

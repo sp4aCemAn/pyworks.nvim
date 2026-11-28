@@ -35,6 +35,14 @@ recursed into E132 stack overflows.
 explain the retry path (`:PyworksSetup` then `:PyworksReloadNotebook`).
 The whole body is pcall'd so `processing_buffers[bufnr]` never sticks.
 
+**INVARIANT (blank-notebook bug, 2026-11-27): `read_notebook` MUST set
+`modifiable=true` before ANY content write.** The JSON fallback locks the
+buffer after showing content; `:edit` wipes the buffer and re-fires
+BufReadCmd on the SAME buffer — buffer options survive the wipe, so a
+locked buffer made every subsequent `set_lines` fail and rendered every
+reopen BLANK (ft=json, `[-]`). Regression tests:
+`jupytext_spec :: read_notebook re-open safety`.
+
 ## The reload problem & recursion_guard (core/recursion_guard.lua)
 
 The cascade: `BufWinEnter → reload_notebook_buffer → :edit → BufReadCmd →

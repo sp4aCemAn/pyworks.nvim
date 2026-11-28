@@ -51,6 +51,20 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
   `register_molten` now reports the pynvim blocker honestly, latches its
   attempt flag only on success, and returns in-flight success on repeat
   checks. `:MoltenInit` verified present in a fresh headless session.
+- **Blank-notebook bug fixed (2026-11-27, user-live)**: notebooks whose
+  conversion had failed once reopened BLANK + json + locked — the JSON
+  fallback's `modifiable=false` survived `:edit`'s wipe and blocked the
+  refired BufReadCmd's writes. Fix: read_notebook unlocks before any
+  write (invariant + tests in notebooks.md / jupytext_spec). USER ENV:
+  jupytext 1.19.7 installed via `~/.local/share/pyworks-tools` venv,
+  entry point symlinked to `~/.local/bin/jupytext`; notebook verified
+  opening converted (percent, ft=python) on BOTH open and re-open paths.
+- **USER'S INSTALLED COPY IS A SEPARATE LAZY CLONE**:
+  `~/.local/share/nvim/lazy/pyworks.nvim` = clone of
+  github.com/sp4aceman/pyworks.nvim, detached at 329958e — it does NOT
+  track the dev repo and only gets fixes when the branch is PUSHED and
+  lazy updates it (or the user points the spec at the dev path). Any
+  "fixed but user still sees it" mismatch: check this first.
 - Gates on the branch: full local suite ALL GREEN (exit 0, 427+ checks),
   repo-root stays clean (hermeticity guard green in-suite), stylua 2.6.0
   CLEAN via mason. selene still CI-only (not installed on this host).
