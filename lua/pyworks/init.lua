@@ -475,7 +475,7 @@ register_manual_commands = function()
 				vim.defer_fn(function()
 					local jupytext = require("pyworks.notebook.jupytext")
 					local cache = require("pyworks.core.cache")
-					cache.invalidate("jupytext_installed")
+					cache.invalidate_pattern("^jupytext_installed_")
 					jupytext.configure_notebook_handler()
 				end, 2000) -- Wait for async package installation
 			end
@@ -501,7 +501,7 @@ register_manual_commands = function()
 				vim.defer_fn(function()
 					local jupytext = require("pyworks.notebook.jupytext")
 					local cache = require("pyworks.core.cache")
-					cache.invalidate("jupytext_installed")
+					cache.invalidate_pattern("^jupytext_installed_")
 					jupytext.configure_notebook_handler()
 					-- Then trigger file detection
 					local detector = require("pyworks.core.detector")

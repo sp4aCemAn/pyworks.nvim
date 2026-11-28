@@ -20,8 +20,11 @@ local processing_buffers = {}
 -- Check if jupytext CLI is available
 -- filepath: optional, used to check the file's project venv
 function M.is_jupytext_installed(filepath)
-	-- Check cache first
-	local cache_key = "jupytext_installed"
+	-- The venv/import probe below is PROJECT-specific, so the cache key must be
+	-- too. A global key let project A's answer mask project B's for the whole
+	-- 1h TTL (wrong "installed"/"not installed" on the other project).
+	local project_root = utils.get_project_paths(filepath)
+	local cache_key = "jupytext_installed_" .. (project_root or "global")
 	local cached = cache.get(cache_key)
 	if cached ~= nil then
 		return cached
@@ -121,7 +124,7 @@ function M.install_jupytext(filepath)
 	local ok, _ = pcall(vim.system, cmd, { text = true }, function(obj)
 		vim.schedule(function()
 			if obj.code == 0 then
-				cache.invalidate("jupytext_installed")
+				cache.invalidate_pattern("^jupytext_installed_")
 				notifications.progress_finish("jupytext_install", "Jupytext installed successfully")
 			else
 				notifications.progress_finish("jupytext_install")
@@ -510,7 +513,7 @@ function M.reload_notebook(bufnr, force)
 	end
 
 	-- Clear cache to force re-check of jupytext availability
-	cache.invalidate("jupytext_installed")
+	cache.invalidate_pattern("^jupytext_installed_")
 
 	-- Re-read the notebook
 	vim.bo[bufnr].modifiable = true

@@ -218,7 +218,7 @@ end
 
 -- Open notebook and verify jupytext conversion
 local function open_and_verify_notebook(filename, language)
-	if not jupytext.is_jupytext_installed() then
+	if not jupytext.is_jupytext_installed(filename) then
 		vim.notify("Created " .. language .. " notebook: " .. filename, vim.log.levels.INFO)
 		vim.notify(" jupytext not installed - cannot open .ipynb files in editor", vim.log.levels.WARN)
 		vim.notify("Run :PyworksSetup to create a venv and install jupytext", vim.log.levels.INFO)
@@ -317,7 +317,7 @@ local function do_create_notebook(filename)
 	}
 
 	-- Invalidate jupytext cache before creating (in case we just installed it)
-	cache.invalidate("jupytext_installed")
+	cache.invalidate_pattern("^jupytext_installed_")
 
 	create_ipynb_file(filename, "Python", kernel_info, imports)
 end
@@ -332,7 +332,7 @@ vim.api.nvim_create_user_command("PyworksNewPythonNotebook", function(opts)
 	end
 
 	-- Check if jupytext is available
-	if not jupytext.is_jupytext_installed() then
+	if not jupytext.is_jupytext_installed(filename) then
 		-- Offer to set up environment first using vim.ui.select for nice UI
 		vim.ui.select({
 			"Yes - Set up environment first (recommended)",
@@ -362,7 +362,7 @@ vim.api.nvim_create_user_command("PyworksNewPythonNotebook", function(opts)
 
 							-- Cheap, cache-free readiness recheck: executable
 							-- probes only. The old per-tick
-							-- cache.invalidate("jupytext_installed") +
+							-- cache.invalidate_pattern("^jupytext_installed_") +
 							-- is_jupytext_installed() re-ran the SYNCHRONOUS
 							-- `import jupytext` module probe every second —
 							-- a UI stutter per tick for the whole poll window.
@@ -373,7 +373,7 @@ vim.api.nvim_create_user_command("PyworksNewPythonNotebook", function(opts)
 							if cli_ready then
 								timer:stop()
 								timer:close()
-								cache.invalidate("jupytext_installed")
+								cache.invalidate_pattern("^jupytext_installed_")
 								vim.notify("jupytext installed!", vim.log.levels.INFO)
 								-- Re-configure notebook handler to update PATH with venv's bin directory
 								jupytext.configure_notebook_handler()
