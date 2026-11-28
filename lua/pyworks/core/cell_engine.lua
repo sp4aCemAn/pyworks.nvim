@@ -1,5 +1,6 @@
 local M = {}
 
+local notifications = require("pyworks.core.notifications")
 local ui = require("pyworks.ui")
 
 local config = {
@@ -127,7 +128,7 @@ end
 -- raise raw errors from deep inside nvim_buf_set_lines/append.
 local function ensure_modifiable()
 	if not vim.bo.modifiable then
-		vim.notify("Buffer is not modifiable", vim.log.levels.WARN)
+		notifications.notify("Buffer is not modifiable", vim.log.levels.WARN, { force = true })
 		return false
 	end
 	return true
@@ -254,13 +255,17 @@ function M.run_cell(opts)
 	local bufnr = vim.api.nvim_get_current_buf()
 
 	if not vim.b[bufnr].molten_initialized then
-		vim.notify("No kernel initialized. Run :PyworksSetup or press <leader>jl first.", vim.log.levels.WARN)
+		notifications.notify(
+			"No kernel initialized. Run :PyworksSetup or press <leader>jl first.",
+			vim.log.levels.WARN,
+			{ force = true }
+		)
 		return false
 	end
 
 	local start_line, end_line = M.find_cell_boundaries()
 	if not start_line then
-		vim.notify("Empty cell", vim.log.levels.WARN)
+		notifications.notify("Empty cell", vim.log.levels.WARN, { force = true })
 		return false
 	end
 
@@ -283,7 +288,7 @@ function M.run_cell(opts)
 			end
 			local found = vim.fn.search(vim_search_pattern(), "W")
 			if found == 0 then
-				vim.notify("Last cell", vim.log.levels.INFO)
+				notifications.notify("Last cell", vim.log.levels.INFO, { force = true })
 			else
 				ui.enter_cell(found, { insert_mode = false })
 			end
