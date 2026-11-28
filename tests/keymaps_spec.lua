@@ -735,4 +735,103 @@ describe("keymaps", function()
 			assert.is_falsy(("a; !rm -rf /"):match(safe_pattern))
 		end)
 	end)
+
+	describe("config-driven keymap schema", function()
+		local saved_pyworks
+		local made_molten = false
+
+		before_each(function()
+			saved_pyworks = package.loaded["pyworks"]
+			-- Molten is an rplugin command, not a Lua module; stub it so the
+			-- molten-gated bindings (execution/cell-ops) actually register.
+			if vim.fn.exists(":MoltenInit") == 0 then
+				vim.api.nvim_create_user_command("MoltenInit", function() end, { nargs = "?" })
+				made_molten = true
+			end
+		end)
+		after_each(function()
+			package.loaded["pyworks"] = saved_pyworks
+			if made_molten then
+				pcall(vim.api.nvim_del_user_command, "MoltenInit")
+				made_molten = false
+			end
+		end)
+
+		local function stub_keymaps(keymaps_tbl)
+			package.loaded["pyworks"] = {
+				get_config = function()
+					return { keymaps = keymaps_tbl }
+				end,
+			}
+		end
+
+		local function has_suffix(suffix)
+			for _, m in ipairs(vim.api.nvim_buf_get_keymap(test_bufnr, "n")) do
+				if (m.lhs or ""):match(suffix) then
+					return true
+				end
+			end
+			return false
+		end
+
+		it("honors a remapped action id (run_cell -> <leader>jZ)", function()
+			stub_keymaps({ run_cell = "<leader>jZ" })
+			keymaps.setup_buffer_keymaps()
+			assert.is_true(has_suffix("jZ$"), "remapped run_cell must bind at <leader>jZ")
+			assert.is_false(has_suffix("jk$"), "default <leader>jk must not be bound when overridden")
+		end)
+
+		it("disables an action when its id is set to false", function()
+			stub_keymaps({ run_all = false })
+			keymaps.setup_buffer_keymaps()
+			assert.is_false(has_suffix("jR$"), "<leader>jR must be unbound when disabled")
+			assert.is_true(has_suffix("jk$"), "non-disabled defaults must still register")
+		end)
+
+		it("default bindings are prefix-free (no timeoutlen shadowing)", function()
+			stub_keymaps({}) -- empty -> every id falls back to its default lhs
+			keymaps.setup_buffer_keymaps()
+			local tails = {
+				"jl",
+				"jr",
+				"jj",
+				"jk",
+				"jR",
+				"jv",
+				"jg",
+				"jd",
+				"ja",
+				"jb",
+				"jA",
+				"jB",
+				"jt",
+				"jJ",
+				"js",
+				"jf",
+				"jc",
+				"jC",
+				"je",
+				"jE",
+				"jn",
+				"jm",
+				"mi",
+				"mr",
+				"mx",
+				"mI",
+			}
+			for _, a in ipairs(tails) do
+				for _, b in ipairs(tails) do
+					if a ~= b and b:sub(1, #a) == a then
+						error(("prefix collision: %s is a prefix of %s"):format(a, b))
+					end
+				end
+			end
+			-- new insert-markdown defaults bind at jA/jB; the old jma/jmb and the
+			-- fold-shadowing jfm alias are gone.
+			assert.is_true(has_suffix("jA$"), "insert_md_above defaults to <leader>jA")
+			assert.is_true(has_suffix("jB$"), "insert_md_below defaults to <leader>jB")
+			assert.is_false(has_suffix("jma$"), "<leader>jma must no longer exist")
+			assert.is_false(has_suffix("jfm$"), "<leader>jfm alias must no longer exist")
+		end)
+	end)
 end)
