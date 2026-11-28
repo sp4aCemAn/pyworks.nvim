@@ -40,6 +40,75 @@ describe("dependencies", function()
 		restore_env()
 	end)
 
+	describe("ensure_dependencies :Lazy sync hint", function()
+		-- Regression: ensure_dependencies() re-declared `local needs_lazy_sync`
+		-- AFTER the fix() closures (which captured the outer binding), so the
+		-- read at the reporting site always saw `false` and the ":Lazy sync"
+		-- hint could never appear even when a real plugin was missing.
+		local utils, saved_ipi
+		before_each(function()
+			utils = require("pyworks.utils")
+			saved_ipi = utils.is_plugin_installed
+		end)
+		after_each(function()
+			utils.is_plugin_installed = saved_ipi
+			package.loaded["image"] = nil
+		end)
+
+		local function capture_notify()
+			local captured
+			local orig = vim.notify
+			vim.notify = function(msg)
+				captured = msg
+			end
+			return function()
+				vim.notify = orig
+				return captured
+			end
+		end
+
+		it("shows the :Lazy sync hint when a real plugin is missing", function()
+			utils.is_plugin_installed = function()
+				return false
+			end
+			local stop = capture_notify()
+			dependencies.ensure_dependencies()
+			local msg = stop()
+			assert.is_string(msg)
+			assert.is_true(msg:find(":Lazy sync", 1, true) ~= nil)
+		end)
+
+		it("does NOT blame :Lazy sync when the only blocker is the python host (pynvim)", function()
+			utils.is_plugin_installed = function(name)
+				return name == "molten-nvim" or name == "image.nvim"
+			end
+			package.loaded["image"] = {
+				state = { backend = "kitty" },
+				setup = function()
+					return true
+				end,
+			}
+			local orig_exists = vim.fn.exists
+			vim.fn.exists = function(x)
+				if x == ":MoltenInit" then
+					return 0
+				end
+				return orig_exists(x)
+			end
+			local orig_reg = dependencies.register_molten
+			dependencies.register_molten = function()
+				return false
+			end
+			local stop = capture_notify()
+			dependencies.ensure_dependencies()
+			local msg = stop()
+			vim.fn.exists = orig_exists
+			dependencies.register_molten = orig_reg
+			assert.is_true(msg:find("pynvim", 1, true) ~= nil)
+			assert.is_true(msg:find(":Lazy sync", 1, true) == nil)
+		end)
+	end)
+
 	describe("_detect_image_backend", function()
 		it("detects kitty via KITTY_WINDOW_ID", function()
 			pin_env({ KITTY_WINDOW_ID = "1" })
