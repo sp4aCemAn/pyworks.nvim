@@ -49,6 +49,7 @@ vim.api.nvim_create_autocmd("BufDelete", {
 
 -- Mark a cell as executed (green)
 function M.mark_cell_executed(cell_num)
+	vim.validate({ cell_num = { cell_num, "number" } })
 	local bufnr = vim.api.nvim_get_current_buf()
 	if not M.executed_cells[bufnr] then
 		M.executed_cells[bufnr] = {}
@@ -60,6 +61,7 @@ end
 
 -- Mark a cell as cleared/unexecuted (red)
 function M.mark_cell_cleared(cell_num)
+	vim.validate({ cell_num = { cell_num, "number" } })
 	local bufnr = vim.api.nvim_get_current_buf()
 	if M.executed_cells[bufnr] then
 		M.executed_cells[bufnr][cell_num] = nil
@@ -237,6 +239,7 @@ end
 
 -- Setup UI enhancements for a buffer
 function M.setup_buffer(opts)
+	vim.validate({ opts = { opts, "table", true } })
 	opts = opts or {}
 
 	-- Setup highlights
@@ -327,6 +330,7 @@ end
 -- @param opts: Optional table with { insert_mode = true/false (default true),
 --   append = true/false (default true) }
 function M.enter_cell(marker_line, opts)
+	vim.validate({ marker_line = { marker_line, "number", true }, opts = { opts, "table", true } })
 	opts = opts or {}
 	local insert_mode = opts.insert_mode ~= false
 	local append = opts.append ~= false
@@ -354,6 +358,7 @@ end
 -- Go to the first cell and position cursor on the line below the marker
 -- @param opts: Optional table with { insert_mode = true/false } (default: true)
 function M.enter_first_cell(opts)
+	vim.validate({ opts = { opts, "table", true } })
 	opts = opts or {}
 	local insert_mode = opts.insert_mode ~= false
 
@@ -375,6 +380,7 @@ end
 -- @param opts: Optional settings { width = 100, height = auto }
 -- @return buf, win: Buffer and window handles
 function M.create_floating_window(title, content, opts)
+	vim.validate({ title = { title, "string" }, content = { content, "table" }, opts = { opts, "table", true } })
 	opts = opts or {}
 
 	-- Create buffer
