@@ -342,8 +342,12 @@ function M.setup(opts)
 	-- Merge user configuration with defaults
 	config = vim.tbl_deep_extend("force", default_config, opts or {})
 
-	-- Lists replace, never index-merge: tbl_deep_extend merges arrays
-	-- element-wise, so a user-supplied short list leaks the default tail.
+	-- On every supported Neovim (0.10+) vim.tbl_deep_extend already treats a
+	-- non-empty list as an opaque value and REPLACES it (it only recurses into
+	-- dictionary-like tables), so a short user list does NOT leak the default
+	-- tail. The explicit pin below is a defensive, version-independent
+	-- guarantee for the swap-sensitive md_formatter argv (a half-merged command
+	-- line is worse than a wrong one); it is not working around a merge bug.
 	if opts.notebooks and opts.notebooks.md_formatter then
 		config.notebooks.md_formatter = opts.notebooks.md_formatter
 	end
