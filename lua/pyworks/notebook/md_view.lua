@@ -271,7 +271,5 @@ end
 
 -- Test hooks (private-function convention: M._name)
 M._conceal_pattern = conceal_pattern
-M._conceal_enabled = conceal_enabled
-M._fold_default_enabled = fold_default_enabled
 
 return M

@@ -234,6 +234,5 @@ function M.maybe_detach(bufnr, client)
 end
 
 M._is_notebook_buf = is_notebook_buf
-M._filter_diagnostics = filter_diagnostics
 
 return M

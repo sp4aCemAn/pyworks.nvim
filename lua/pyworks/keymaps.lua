@@ -809,7 +809,6 @@ end
 M._get_highest_completed_output = get_highest_completed_output
 M._is_markdown_cell = is_markdown_cell
 M._wait_for_cell_completion = wait_for_cell_completion
-M._debug_dump_extmarks = debug_dump_extmarks
 M._get_molten_namespace = get_molten_namespace
 M._with_suppressed_events = with_suppressed_events
 
