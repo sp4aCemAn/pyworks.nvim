@@ -205,7 +205,6 @@ function M.ensure_dependencies()
 
 	-- Check all dependencies
 	local all_ok = true
-	local needs_lazy_sync = false
 	for _, dep in ipairs(dependencies) do
 		local ok, issue = dep.check()
 		if not ok then
