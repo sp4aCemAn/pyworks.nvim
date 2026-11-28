@@ -136,13 +136,25 @@ describe("notebook md_view", function()
 			assert.equals(0, #vim.fn.getmatches())
 		end)
 
-		it("drops the match when notebooks.md_conceal is false", function()
+		it("drops the match and restores the user's conceal options when md_conceal is false", function()
+			-- Regression: turning concealment off used to drop the match but
+			-- LEAK conceallevel=2 / concealcursor="nvi" onto the window (and skip
+			-- the save/apply on re-enable, because win_state was left stale).
 			make_notebook({ "# %% [markdown]", "# text", "# %%", "x = 1" })
-			md_view.refresh(bufnr)
 			assert.equals(1, #vim.fn.getmatches())
+			assert.equals(2, vim.wo.conceallevel)
 			set_cfg({ md_conceal = false })
 			md_view.refresh(bufnr)
 			assert.equals(0, #vim.fn.getmatches())
+			-- The disable path must restore the window's original conceallevel
+			-- (default 0), not leave chrome's 2 behind.
+			assert.equals(0, vim.wo.conceallevel)
+			-- Re-enable must re-apply cleanly (win_state was cleared on disable;
+			-- the old code left it stale so the save/apply block was skipped).
+			set_cfg({ md_conceal = true })
+			md_view.refresh(bufnr)
+			assert.equals(1, #vim.fn.getmatches())
+			assert.equals(2, vim.wo.conceallevel)
 		end)
 	end)
 
