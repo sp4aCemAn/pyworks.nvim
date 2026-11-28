@@ -20,6 +20,7 @@ local processing_buffers = {}
 -- Check if jupytext CLI is available
 -- filepath: optional, used to check the file's project venv
 function M.is_jupytext_installed(filepath)
+	vim.validate({ filepath = { filepath, "string", true } })
 	-- The venv/import probe below is PROJECT-specific, so the cache key must be
 	-- too. A global key let project A's answer mask project B's for the whole
 	-- 1h TTL (wrong "installed"/"not installed" on the other project).
@@ -68,6 +69,7 @@ end
 
 -- Get Python interpreter for jupytext
 function M.get_python_for_jupytext(filepath)
+	vim.validate({ filepath = { filepath, "string", true } })
 	-- Get project-specific paths
 	local _, venv_path = utils.get_project_paths(filepath)
 
@@ -112,6 +114,7 @@ M._build_install_command = build_install_command
 -- (init.lua python.essentials); this explicit installer is a fallback surface with
 -- no caller, and uses raw vim.system without a timeout if wired — prefer async wrapper.)
 function M.install_jupytext(filepath)
+	vim.validate({ filepath = { filepath, "string", true } })
 	local python_path = M.get_python_for_jupytext(filepath)
 	if not python_path then
 		notifications.notify_error("Python not found. Cannot install jupytext.")
@@ -146,11 +149,13 @@ end
 
 -- Ensure jupytext is available
 function M.ensure_jupytext(filepath)
+	vim.validate({ filepath = { filepath, "string", true } })
 	return M.is_jupytext_installed(filepath)
 end
 
 -- Find jupytext CLI in PATH or common venv locations
 function M.find_jupytext_cli(filepath)
+	vim.validate({ filepath = { filepath, "string", true } })
 	-- Check if already in PATH
 	if vim.fn.executable("jupytext") == 1 then
 		return "jupytext"
@@ -400,6 +405,7 @@ M._read_notebook = read_notebook
 
 -- Setup notebook handling autocmds
 function M.setup_notebook_handler()
+	vim.validate({})
 	-- Clear any existing autocmds in our group
 	vim.api.nvim_clear_autocmds({ group = augroup })
 
@@ -469,6 +475,7 @@ end
 -- Configure notebook handling (called from init.lua)
 -- Returns true if configured successfully
 function M.configure_notebook_handler()
+	vim.validate({})
 	-- Check for jupytext.nvim plugin conflict
 	local has_jupytext_nvim = pcall(require, "jupytext")
 	if has_jupytext_nvim then
@@ -500,6 +507,10 @@ end
 -- force: when true, unsaved buffer edits are discarded; otherwise a
 -- modified buffer is refused so user edits are never silently destroyed.
 function M.reload_notebook(bufnr, force)
+	vim.validate({
+		bufnr = { bufnr, "number", true },
+		force = { force, "boolean", true },
+	})
 	bufnr = bufnr or vim.api.nvim_get_current_buf()
 	local filepath = vim.b[bufnr].pyworks_notebook_path or vim.api.nvim_buf_get_name(bufnr)
 
