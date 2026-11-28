@@ -51,6 +51,15 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
   `register_molten` now reports the pynvim blocker honestly, latches its
   attempt flag only on success, and returns in-flight success on repeat
   checks. `:MoltenInit` verified present in a fresh headless session.
+- **MoltenInit ENOENT fixed (2026-11-27 23:16, user-live)**: every
+  :MoltenInit failed with `[Errno 2] .../jupyter/runtime/kernel-<id>.json`
+  — the runtime DIR never existed (jupyter_client 8.x doesn't mkdir it;
+  only jupyter CLI apps do) and the kernel was orphaned while running.
+  Fixed in pyworks (runtime dir ensured in setup() + kernel creation,
+  detector.ensure_jupyter_runtime_dir) and on the host (mkdir 0700).
+  Verified: headless MoltenInit writes the connection file cleanly.
+  Also fixed this session: kernelspec pointed at a since-deleted
+  project .venv — recreated at the exact path (3.12 + ipykernel 7.4).
 - **Blank-notebook bug fixed (2026-11-27, user-live)**: notebooks whose
   conversion had failed once reopened BLANK + json + locked — the JSON
   fallback's `modifiable=false` survived `:edit`'s wipe and blocked the
