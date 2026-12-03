@@ -22,7 +22,7 @@ function M.setup_cell_highlights()
 		vim.api.nvim_set_hl(0, "PyworksCellNumberExecuted", { fg = "#121704", bold = true })
 	else
 		-- Kanagawa dark mode colors: lighter colors for visibility on dark background
-		vim.api.nvim_set_hl(0, "PyworksCellNumberUnrun", { fg = "#2222DD", bold = true })
+		vim.api.nvim_set_hl(0, "PyworksCellNumberUnrun", { fg = "#FF0000", bold = true })
 		vim.api.nvim_set_hl(0, "PyworksCellNumberExecuted", { fg = "#00AA00", bold = true })
 	end
 end
