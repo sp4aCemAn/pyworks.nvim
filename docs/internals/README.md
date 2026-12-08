@@ -78,6 +78,15 @@ Point an agent here to answer "how does this plugin work" without reading
 | `commands/create.lua` | PyworksNewPython{,Notebook} | notebooks |
 | `health.lua` / `diagnostics.lua` | :checkhealth / :PyworksDiagnostics | infrastructure |
 
+## Evaluations
+
+Periodic graded reviews (per-file 1-10 across maintainability /
+security / cleanliness / complexity-control, plus an architecture
+0-10 score) are archived under [evals/](evals/). Each report's
+findings ledger is the triage queue for follow-up sessions.
+Latest: [2026-12-08 code eval](evals/2026-12-08-code-eval.md) —
+overall ≈7.3/10, architecture 7/10, 37 findings open (2 HIGH).
+
 ## House rules these docs follow
 
 - Anchors are `path.lua:line function_name` — verified against the tree at

@@ -5,7 +5,7 @@
 > sections BEFORE ending any session that changed something meaningful.
 > Keep it lean — prune stale entries, date everything, link don't inline.
 
-Last updated: 2026-11-16
+Last updated: 2026-12-08
 
 ## What this project is
 
@@ -15,8 +15,15 @@ jupytext CLI, cell execution through Molten + image.nvim. POSIX-only,
 Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
 `lua/pyworks/init.lua` (setup/commands). Full module map: `AGENTS.md`.
 
-## Current state (2026-11-16)
+## Current state (2026-12-08)
 
+- **2026-12-08 — full-code eval COMPLETED (no code changed)**: graded
+  report + findings ledger at
+  `docs/internals/evals/2026-12-08-code-eval.md`. Verdict ≈7.3/10,
+  architecture 7/10 (consistent with the 2026-11-14 B). 37 findings
+  open — 2 HIGH (`commands/create.lua` unguarded notebook `:edit`
+  bypassing recursion_guard; `keymaps.lua` run-all base case missing
+  buffer revalidation), 18 MED, 17 LOW. Triage queue = the ledger.
 - **v0.4.0 full-review remediation sweep COMPLETE** on branch `lspcleanup`
   (commits `f592b02..eb44800`, stacked on the F1-F6 work; nothing pushed).
   17 slices: atomic .ipynb save; reload safety (`!`-forced); run-all guard +
@@ -111,6 +118,11 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
    or flip `md_conceal` default based on that report.
 4. **Warm cache before container runs on a cold sandbox** (`warm` is the
    only network-privileged step). Never mount host `$HOME`.
+5. **Triage eval findings ledger** (2026-12-08,
+   `docs/internals/evals/2026-12-08-code-eval.md`): 2 HIGH / 18 MED /
+   17 LOW, all `status: open`. Doctrine: each fix gets its own commit +
+   tests, an AGENTS.md "Known open bugs" history entry, and its ledger
+   row struck — no drive-by fixes.
 
 ## Where things live
 
