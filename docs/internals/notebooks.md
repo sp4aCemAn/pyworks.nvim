@@ -21,9 +21,9 @@ recursed into E132 stack overflows.
 
 ## Handlers (setup_notebook_handler)
 
-| autocmd | behavior |
-|---|---|
-| BufReadCmd `*.ipynb` | skip if `processing_buffers[buf]`; missing file → error buffer; else `read_notebook` |
+| autocmd               | behavior                                                                                                                                                                                                                                                 |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| BufReadCmd `*.ipynb`  | skip if `processing_buffers[buf]`; missing file → error buffer; else `read_notebook`                                                                                                                                                                     |
 | BufWriteCmd `*.ipynb` | `write_notebook` → converts back, **atomic save** (v0.4.0: validated as nbformat JSON, written to `<target>.tmp` in the same dir, then renamed over the target — a failed/truncated conversion leaves the on-disk notebook untouched), clears `modified` |
 
 `read_notebook`: disables swapfile, converts, `nvim_buf_set_lines` +
@@ -39,6 +39,7 @@ The cascade: `BufWinEnter → reload_notebook_buffer → :edit → BufReadCmd �
 (filetype/Molten churn) → MoltenTick → ... → E132`.
 
 Guard state machine (module-level `state`, line 18):
+
 - `can_reload(bufnr)` (line 43): global lock? per-buffer lock? debounce 500ms
   (line 14)? depth ≥ 3 (line 15)?
 - `begin_reload(bufnr)` (line 99) returns a **release function**; you must
@@ -56,6 +57,7 @@ actionable warning), MoltenDeinit (stale extmarks) + clears
 `b:molten_initialized`, ensures the handler is configured,
 `:edit fnameescape(path)`, verifies first line isn't `{`, retries once
 with `edit!`. Callers:
+
 - `:PyworksReloadNotebook` (bang-aware)
 - BufWinEnter fallback: buffer empty-or-JSON after 500ms defer,
   double-checked inside the deferred callback with
@@ -81,7 +83,7 @@ Canonical jupytext percent COMMENTS markdown bodies (valid Python), but raw
 lines typed mid-session — or non-canonical percent files — break both the
 python LSP and markdown rendering. Modules: LSP silencing + the formatter
 (F4 wires them to the canonical cell model / percent_md codec), and inline
-concealment chrome (F6). Richer markdown *styling* (bold/headings as
+concealment chrome (F6). Richer markdown _styling_ (bold/headings as
 graphics) stays markview.nvim territory.
 The S5 `notebook/markdown_hl.lua` syntax-region approach was removed in F5:
 `pythonComment` outranks any same-position region, so it could never render
@@ -100,7 +102,7 @@ on real (filetype=python) buffers — see docs/UX_MODEL_A_REFACTOR.md.
   — functions can't carry flags in Lua 5.1). **Client-snapshot gotcha**:
   nvim snapshots `vim.lsp.handlers` at client start, so `install()` also
   sweeps running clients and `attach_client()` re-wraps per client from the
-  `LspAttach` autocmd   — covers the common case of pylsp already running for
+  `LspAttach` autocmd — covers the common case of pylsp already running for
   `.py` files when a notebook lazy-load first fires `setup()`.
   **ctx.bufnr gotcha (S9)**: nvim >= 0.12 delivers publishDiagnostics with
   `ctx.bufnr = nil`; `resolve_bufnr()` falls back to
@@ -109,7 +111,7 @@ on real (filetype=python) buffers — see docs/UX_MODEL_A_REFACTOR.md.
   `"detach"` mode is handled by the `LspAttach` autocmd
   (plugin/pyworks.lua:169) → `maybe_detach()` (client:detach_buffer on
   0.11+, vim.lsp.buf_detach_client fallback on 0.10). `"attach"` installs
-   nothing.
+  nothing.
 - **`commands/format_cell.lua`** — `:PyworksFormatMarkdownCell` /
   `<leader>jfm` (keymaps.lua tail): region via
   `_find_enclosing_md_region` (now a `cell_model.cell_at` call-through, F4 —
@@ -118,8 +120,8 @@ on real (filetype=python) buffers — see docs/UX_MODEL_A_REFACTOR.md.
   piped async through `notebooks.md_formatter` and **re-commented** before
   the content range is rewritten (`utils.async_system_call` gained `stdin`
   passthrough, utils.lua:269; buffer touched only on exit 0). Skipping the
-   comment/uncomment step would feed pandoc `# text` as an H1 and drop raw
-   Python lines back into the buffer ("h1 soup").
+  comment/uncomment step would feed pandoc `# text` as an H1 and drop raw
+  Python lines back into the buffer ("h1 soup").
 - **`notebook/md_view.lua`** (F6) — inline markdown concealment chrome.
   `setup()` (from `setup()`, init.lua after `lsp.install()`) registers the
   `PyworksMdView` autocmds; `refresh(bufnr)` rebuilds, for every window on

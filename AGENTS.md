@@ -16,13 +16,16 @@ and cell execution through Molten + image.nvim. Requires **Neovim >= 0.10**
 ./run_tests.sh                 # all plenary specs in tests/
 ./run_tests.sh -f utils_spec   # single spec
 ./run_tests.sh -v              # verbose
-stylua --check lua/ tests/     # format check (CI enforces)
-stylua lua/ tests/             # format
-selene lua/                    # lint (CI enforces)
+./run_lint.sh                  # custom AST linter (lint/), advisory; writes docs/notes/lint.txt
+./run_lint.sh --gate           # same, but non-zero on any finding (promote once tree is clean)
+stylua --check lua/ tests/ lint/  # format check (CI enforces)
+stylua lua/ tests/ lint/       # format
+selene lua/ lint/              # lint (CI enforces)
 ```
 
 CI (`.github/workflows/tests.yml`): test job on ubuntu+macOS × nvim
-stable+nightly, plus a lint job (stylua + selene). Keep all four green.
+stable+nightly, plus a lint job (stylua + selene + the custom linter run in
+advisory mode). Keep all four green; see `docs/internals/linter.md`.
 
 ## Code style (enforced)
 
@@ -179,6 +182,10 @@ entry here again — with tests — instead of drive-by edits.
 
 - Specs live in `tests/*_spec.lua` (plenary/busted style: `describe`/`it`,
   `assert.*`). Harness: `tests/minimal_init.lua`, `./run_tests.sh`.
+- Custom AST linter lives in `lint/` (dev tool, NOT shipped in `lua/pyworks`).
+  Run `./run_lint.sh`; golden tests are `tests/lint_spec.lua`. Add a rule by
+  dropping a file in `lint/rules/`, registering it in `lint/rules/init.lua`,
+  and adding fixtures to the spec. See `docs/internals/linter.md`.
 - `tests/integration_spec.lua` resets globals between tests — follow the
   existing `package.loaded[...] = nil` reset block pattern when adding to
   it, and update its `expected_commands` list when adding any user command.

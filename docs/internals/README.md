@@ -53,6 +53,7 @@ Point an agent here to answer "how does this plugin work" without reading
 5. [notebooks.md](notebooks.md) — .ipynb round-trip + the recursion problem
 6. [execution.md](execution.md) — kernels, Molten, cell run-all polling
 7. [infrastructure.md](infrastructure.md) — cache/state/notifications semantics
+8. [linter.md](linter.md) — the `lint/` dev-tool: AST rules, baseline, CI (not a runtime module)
 
 ## Module → responsibility (file counts from `lua/pyworks/`)
 

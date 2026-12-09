@@ -5,17 +5,17 @@ autocmds in `plugin/pyworks.lua` plus the detector.
 
 ## Autocmd routing table
 
-| Event | Pattern | Location | What it does |
-|---|---|---|---|
-| BufReadPost, BufNewFile | `*.py` | plugin/pyworks.lua:27 | defer 100ms → `detector.on_file_open(full_path)`; non-Python files gated by `is_pyworks_project` (line 19) |
-| BufWritePost | `*.py`, `*.ipynb` | plugin/pyworks.lua:67 | defer 100ms → `detector.rescan_imports` (detector.lua:441) |
-| FileType | `python` | plugin/pyworks.lua:85 | per-buffer one-shot (`b:pyworks_filetype_setup_done`): keymaps, UI setup; for `.ipynb` names → `detector.handle_python_notebook` defer 200ms (line 135-161) |
-| BufWinEnter | `*.ipynb` | plugin/pyworks.lua:342 | notebook fallback: if buffer empty/raw-JSON → guarded reload (notebooks.md) |
-| SessionLoadPost | — | plugin/pyworks.lua:258 | MoltenDeinit all notebooks, then sequential deferred reloads |
+| Event                   | Pattern           | Location               | What it does                                                                                                                                                |
+| ----------------------- | ----------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| BufReadPost, BufNewFile | `*.py`            | plugin/pyworks.lua:27  | defer 100ms → `detector.on_file_open(full_path)`; non-Python files gated by `is_pyworks_project` (line 19)                                                  |
+| BufWritePost            | `*.py`, `*.ipynb` | plugin/pyworks.lua:67  | defer 100ms → `detector.rescan_imports` (detector.lua:441)                                                                                                  |
+| FileType                | `python`          | plugin/pyworks.lua:85  | per-buffer one-shot (`b:pyworks_filetype_setup_done`): keymaps, UI setup; for `.ipynb` names → `detector.handle_python_notebook` defer 200ms (line 135-161) |
+| BufWinEnter             | `*.ipynb`         | plugin/pyworks.lua:342 | notebook fallback: if buffer empty/raw-JSON → guarded reload (notebooks.md)                                                                                 |
+| SessionLoadPost         | —                 | plugin/pyworks.lua:258 | MoltenDeinit all notebooks, then sequential deferred reloads                                                                                                |
 
 Note `*.ipynb` is deliberately NOT in the BufReadPost pattern (line 29):
-jupytext's BufReadCmd owns notebook *reading*; the FileType handler owns
-notebook *post-processing*.
+jupytext's BufReadCmd owns notebook _reading_; the FileType handler owns
+notebook _post-processing_.
 
 ## detector.on_file_open — the chokepoint (detector.lua:21)
 
@@ -46,7 +46,7 @@ line 19, cached 1h) then delegates to `handle_python_notebook`
   → `<dir>/.venv`. **Never export VIRTUAL_ENV into pyworks' env in tests** —
   the fallback leaks the venv (documented in test/ENVIRONMENT_PLAN.md).
 - `find_project_root(start_dir)` utils.lua:194 — walk up checking an
-  *ordered marker list* (.venv first, `.git` near-last, utils.lua:195-214);
+  _ordered marker list_ (.venv first, `.git` near-last, utils.lua:195-214);
   fallback: cwd if the dir is under cwd, else the dir itself.
 - `detect_project_type` utils.lua:151 — heuristic chain
   manage.py→Django, app.py→(grep Flask/streamlit), main.py→(grep fastapi),

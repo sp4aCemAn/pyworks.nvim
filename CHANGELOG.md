@@ -2,6 +2,20 @@
 
 All notable changes to pyworks.nvim will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Custom AST linter** (`lint/`, dev tool — not shipped in `lua/pyworks`):
+  a zero-dependency static analyzer that runs headless on Neovim's bundled
+  tree-sitter `lua` parser. Seeded with three project-convention rules:
+  `health-extra-arg` (`vim.health.info/ok/start` ignore advice args),
+  `no-hardcoded-cell-marker` (enforce "never hardcode `# %%`"), and
+  `autocmd-missing-desc`. Inline suppressions (`-- pyworks-lint: disable…`),
+  a `lint/baseline.txt` for accepted findings, and `./run_lint.sh`
+  (`--gate` / `--dump` / `--json`). Advisory in CI for now. Golden tests in
+  `tests/lint_spec.lua`; docs in `docs/internals/linter.md`.
+
 ## [0.4.0] - 2026-11-16
 
 Full code-review remediation release: data-integrity fixes (atomic notebook

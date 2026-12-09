@@ -1,7 +1,7 @@
 # Python environment: venvs, package managers, hosts
 
 All venv/package-manager behavior lives in `lua/pyworks/languages/python.lua`
-plus path helpers in `utils.lua`. The perennial problem: *which* tool manages
+plus path helpers in `utils.lua`. The perennial problem: _which_ tool manages
 this venv — uv or pip — and does it still exist?
 
 ## create_venv — python.lua:238
@@ -28,13 +28,13 @@ The venv location itself is decided by `utils.get_project_paths`
 
 `get_package_manager(filepath)` python.lua:165 — decision table:
 
-| venv exists? | uv-created? | uv binary? | result |
-|---|---|---|---|
-| yes | yes | yes | `uv pip` |
-| yes | yes | no | venv pip (usually absent → errors) |
-| yes | no | any | **venv's own pip** (deliberate: never uv for pip-venvs) |
-| no | — | config.use_uv && uv | `uv` (will create) |
-| no | — | — | `pip` |
+| venv exists? | uv-created? | uv binary?          | result                                                  |
+| ------------ | ----------- | ------------------- | ------------------------------------------------------- |
+| yes          | yes         | yes                 | `uv pip`                                                |
+| yes          | yes         | no                  | venv pip (usually absent → errors)                      |
+| yes          | no          | any                 | **venv's own pip** (deliberate: never uv for pip-venvs) |
+| no           | —           | config.use_uv && uv | `uv` (will create)                                      |
+| no           | —           | —                   | `pip`                                                   |
 
 Command construction goes through `build_pip_command` python.lua:199 —
 whitelisted actions only (`VALID_PIP_ACTIONS` line 193), package lists are
@@ -82,7 +82,7 @@ them casually — their semantics differ (utils checks for `venv/bin/uv`).
 - Package names reaching `build_pip_command` must have passed
   `packages.validate_package_names` + `filter_typosquats` (packages.md).
 - `install_essentials`' state guard is cleared in the vim.system callback
-  *and* the failure path (line 344-366) — a leaked flag blocks essentials
+  _and_ the failure path (line 344-366) — a leaked flag blocks essentials
   for the session.
 
 ## Covered by
