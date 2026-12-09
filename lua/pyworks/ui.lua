@@ -332,18 +332,29 @@ function M.enter_cell(marker_line, opts)
 	local append = opts.append ~= false
 
 	local last_line = vim.api.nvim_buf_line_count(0)
+	-- Clamp a stale marker_line (from a snapshot of a different/edited
+	-- buffer) into the live buffer BEFORE it is used. vim.fn.append() maps
+	-- lnum > line count to the CURRENT line (gN semantics), so an unclamped
+	-- stale line in the append branch would drop the blank line at the
+	-- cursor instead of at the end.
+	marker_line = math.min(math.max(marker_line, 1), last_line)
 	local next_line = marker_line + 1
 
 	-- If marker is at or past the last line, add an empty line below
 	if next_line > last_line then
 		if append then
 			vim.fn.append(marker_line, "")
+			last_line = vim.api.nvim_buf_line_count(0)
 		else
 			-- Pure navigation (e.g. run-all cursor parking) must not mutate
 			-- the buffer; land on the marker itself instead.
 			next_line = marker_line
 		end
 	end
+
+	-- Defense-in-depth: a stale marker_line (from a snapshot taken on a
+	-- different/edited buffer) must never throw out-of-range at the window.
+	next_line = math.min(math.max(next_line, 1), last_line)
 
 	vim.api.nvim_win_set_cursor(0, { next_line, 0 })
 	if insert_mode then

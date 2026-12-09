@@ -277,6 +277,42 @@ describe("ui", function()
 			local cursor = vim.api.nvim_win_get_cursor(0)
 			assert.equals(1, cursor[1])
 		end)
+
+		it("append=false clamps a stale out-of-range marker to the last line without editing", function()
+			vim.api.nvim_buf_set_lines(test_bufnr, 0, -1, false, {
+				"one",
+				"two",
+			})
+			vim.api.nvim_win_set_cursor(0, { 1, 0 })
+
+			local ok = pcall(ui.enter_cell, 99, { insert_mode = false, append = false })
+			assert.is_true(ok)
+
+			local lines = vim.api.nvim_buf_get_lines(test_bufnr, 0, -1, false)
+			assert.equals(2, #lines, "pure navigation must not mutate the buffer")
+			assert.equals(2, vim.api.nvim_win_get_cursor(0)[1], "cursor must land on the last line")
+		end)
+
+		it("append=true drops a stale marker's blank line at the end, not at the cursor", function()
+			-- gN semantics: vim.fn.append(lnum) with lnum > line_count appends
+			-- after the CURRENT line, so an unclamped stale marker would insert
+			-- the blank line at the cursor (line 1) instead of the buffer end.
+			vim.api.nvim_buf_set_lines(test_bufnr, 0, -1, false, {
+				"one",
+				"two",
+			})
+			vim.api.nvim_win_set_cursor(0, { 1, 0 })
+
+			local ok = pcall(ui.enter_cell, 99, { insert_mode = false, append = true })
+			assert.is_true(ok)
+
+			local lines = vim.api.nvim_buf_get_lines(test_bufnr, 0, -1, false)
+			assert.equals(3, #lines, "append must add exactly one line")
+			assert.equals("one", lines[1], "blank line must not be inserted at the cursor")
+			assert.equals("two", lines[2])
+			assert.equals("", lines[3], "blank line must land at the end")
+			assert.equals(3, vim.api.nvim_win_get_cursor(0)[1], "cursor parks below the appended line")
+		end)
 	end)
 
 	describe("enter_first_cell", function()
