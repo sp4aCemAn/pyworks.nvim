@@ -152,12 +152,20 @@ pattern if you touch either module.
 
 **Open findings live in the eval ledger** — see
 `docs/internals/evals/2026-12-08-code-eval.md` (2026-12-08 full-code
-eval; 2 HIGH / 18 MED / 17 LOW, all `status: open`). Headlines:
+eval; **1 HIGH / 18 MED / 17 LOW open** after F2 was fixed 2026-12-08 —
+see the resolved list below). Headlines:
 `commands/create.lua` performs an unguarded notebook `:edit`/`:edit!`
-(bypasses `core/recursion_guard`); `keymaps.lua`'s run-all base case
-skips current-buffer revalidation (cursor hijack in a foreign buffer,
-headless-verified); jupytext's BufWriteCmd persists to the stale path
-after `:saveas`. The five 2026-11-14 review bugs were fixed in the
+(bypasses `core/recursion_guard`); jupytext's BufWriteCmd persists to the
+stale path after `:saveas`. Fixed from that ledger (own commit + tests,
+row struck):
+
+- ~~`keymaps.lua` run-all base case skipped current-buffer revalidation~~ →
+  the post-last-cell park now revalidates buffer identity + the live cell
+  model and skips a stale park (F2, 2026-12-08); `ui.enter_cell` also
+  clamps its line to the live buffer so neither the navigation nor the
+  `append` path can misbehave on a stale marker (F2, defense-in-depth).
+
+The five 2026-11-14 review bugs were fixed in the
 v0.4.0 remediation sweep (each with its own tests):
 
 1. ~~Version drift~~ → all surfaces now 0.4.0 (pyproject/init/README/doc,

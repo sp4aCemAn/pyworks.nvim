@@ -17,6 +17,19 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
 
 ## Current state (2026-12-08)
 
+- **2026-12-08 — eval F2 FIXED (HIGH) on `lspcleanup`**: 4 slices, each
+  its own commit — (1) run-all base case now revalidates buffer identity
+  + live cell model before the post-last-cell park (a switch/stale-edit
+  during the final wait skips the park instead of hijacking the foreign
+  cursor or throwing "Invalid cursor line"); (2) 3 red→green regressions
+  in keymaps_spec (spy on `ui.enter_cell` — headless message capture has
+  no API here); (3) `ui.enter_cell` clamps `marker_line` to the live
+  buffer BEFORE use — the key subtlety: `vim.fn.append(lnum)` maps
+  `lnum > line_count` to the CURRENT line (gN), so the old code could
+  drop the append blank line at the cursor; trailing next_line clamp is
+  defense-in-depth (2 new ui_spec tests, incl. an intermediate-version
+  red proving the marker_line clamp is required); (4) docs/ledger.
+  Remaining: 1 HIGH (F1 create.lua unguarded `:edit`) / 18 MED / 17 LOW.
 - **2026-12-08 — full-code eval COMPLETED (no code changed)**: graded
   report + findings ledger at
   `docs/internals/evals/2026-12-08-code-eval.md`. Verdict ≈7.3/10,
@@ -119,10 +132,11 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
 4. **Warm cache before container runs on a cold sandbox** (`warm` is the
    only network-privileged step). Never mount host `$HOME`.
 5. **Triage eval findings ledger** (2026-12-08,
-   `docs/internals/evals/2026-12-08-code-eval.md`): 2 HIGH / 18 MED /
-   17 LOW, all `status: open`. Doctrine: each fix gets its own commit +
-   tests, an AGENTS.md "Known open bugs" history entry, and its ledger
-   row struck — no drive-by fixes.
+   `docs/internals/evals/2026-12-08-code-eval.md`): ~~2 HIGH~~ → 1 HIGH
+   (F1 create.lua) / 18 MED / 17 LOW open (F2 fixed 2026-12-08).
+   Doctrine: each fix gets its own commit + tests, an AGENTS.md "Known
+   open bugs" history entry, and its ledger row struck — no drive-by
+   fixes.
 
 ## Where things live
 

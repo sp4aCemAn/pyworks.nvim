@@ -16,6 +16,24 @@ All notable changes to pyworks.nvim will be documented in this file.
   (`--gate` / `--dump` / `--json`). Advisory in CI for now. Golden tests in
   `tests/lint_spec.lua`; docs in `docs/internals/linter.md`.
 
+### Fixed
+
+- **Run-all no longer hijacks or errors on a foreign buffer after the last
+  cell (`keymaps.lua`)**: the `<leader>jR` completion path parked the cursor
+  at the last cell without the per-iteration current-buffer revalidation the
+  other iterations do, so switching buffers during the last cell's (up to 30s)
+  completion wait moved the cursor in the foreign buffer — or threw an
+  uncaught "Invalid cursor line: out of range" when the stale marker line was
+  past its end. The base case now revalidates buffer identity + the live cell
+  model and skips the park when stale (still reports success — the cells ran).
+  Regression tests in `tests/keymaps_spec.lua`. (eval F2)
+- **`ui.enter_cell` clamps its line argument to the live buffer**: a stale
+  (out-of-range) marker line no longer throws on the navigation path, and —
+  because `vim.fn.append(lnum)` maps `lnum > line_count` to the *current*
+  line (gN semantics) — the append path now drops the blank line at the buffer
+  end instead of at the cursor. Defense-in-depth for every caller. Tests in
+  `tests/ui_spec.lua`.
+
 ## [0.4.0] - 2026-11-16
 
 Full code-review remediation release: data-integrity fixes (atomic notebook
