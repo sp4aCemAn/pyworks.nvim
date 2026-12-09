@@ -492,12 +492,24 @@ function M.setup_buffer_keymaps()
 					end, BUFFER_SETTLE_DELAY_MS)
 				end
 
-				-- Base case: all cells handled — park the cursor at the last one
+				-- Base case: all cells handled — park the cursor at the last one.
+				-- The final completion wait is an unbounded async gap, so the
+				-- per-dispatch revalidation must run here too: an unchecked
+				-- park would move the cursor in whatever buffer is current
+				-- now (or throw out-of-range on a stale marker line).
 				if i > #cells then
 					run_all_in_progress[bufnr] = nil
-					with_suppressed_events(function()
-						ui.enter_cell(cells[#cells].marker_line, { insert_mode = false, append = false })
-					end)
+					if vim.api.nvim_buf_is_valid(bufnr) and vim.api.nvim_get_current_buf() == bufnr then
+						local last_snapshot = cells[#cells]
+						local fresh_last = require("pyworks.core.cell_model").cell_at(bufnr, last_snapshot.marker_line)
+						if fresh_last and fresh_last.marker_text == last_snapshot.marker_text then
+							with_suppressed_events(function()
+								ui.enter_cell(fresh_last.marker_line, { insert_mode = false, append = false })
+							end)
+						end
+					end
+					-- The cells themselves did execute; report success even
+					-- when the park was skipped for staleness.
 					vim.notify("All cells executed", vim.log.levels.INFO)
 					return
 				end
