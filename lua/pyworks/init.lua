@@ -99,6 +99,10 @@ local function is_valid_cell_marker(value)
 		and not value:find("\r", 1, true)
 end
 
+local function is_valid_cache_ttl(value)
+	return type(value) == "number" and value == value and value > 0 and value < math.huge
+end
+
 -- Validate user config types (warns but doesn't crash)
 local function validate_config(user_opts)
 	if not user_opts or type(user_opts) ~= "table" then
@@ -149,6 +153,8 @@ local function validate_config(user_opts)
 		for key, value in pairs(user_opts.cache) do
 			if type(value) ~= "number" then
 				table.insert(warnings, string.format("cache.%s should be number (seconds)", key))
+			elseif not is_valid_cache_ttl(value) then
+				table.insert(warnings, string.format("cache.%s should be a positive finite number (seconds)", key))
 			end
 		end
 	end

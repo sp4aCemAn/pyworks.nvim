@@ -31,6 +31,42 @@ describe("cache", function()
 			end)
 			assert.are.equal("value", cache_module.get("test_key"))
 		end)
+
+		it("should reject invalid TTL values on set", function()
+			local invalid_ttls = { 0, -1, math.huge, -math.huge, 0 / 0 }
+			for _, ttl in ipairs(invalid_ttls) do
+				assert.has_error(function()
+					cache_module.set("bad_ttl_key", "value", ttl)
+				end)
+			end
+			assert.is_nil(cache_module.get("bad_ttl_key"))
+		end)
+	end)
+
+	describe("configure validation", function()
+		it("validates the opts argument", function()
+			assert.has_no.errors(function()
+				cache_module.configure(nil)
+			end)
+			assert.has_error(function()
+				cache_module.configure("not-a-table")
+			end)
+		end)
+
+		it("ignores non-numeric and non-positive/non-finite overrides", function()
+			cache_module.configure({ kernel_list = 120 })
+			local invalid_values = { "oops", 0, -5, math.huge, 0 / 0 }
+			for _, value in ipairs(invalid_values) do
+				assert.has_no.errors(function()
+					cache_module.configure({ kernel_list = value })
+				end)
+			end
+
+			assert.has_no.errors(function()
+				cache_module.set("kernel_list_probe", "ok")
+			end)
+			assert.are.equal("ok", cache_module.get("kernel_list_probe"))
+		end)
 	end)
 
 	describe("invalidation correctness", function()

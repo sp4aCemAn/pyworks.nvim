@@ -355,4 +355,27 @@ describe("pyworks", function()
 			end
 		end)
 	end)
+
+	describe("cache config validation", function()
+		it("warns on non-numeric, non-positive, and non-finite TTLs without erroring", function()
+			local invalid_values = { "oops", 0, -5, math.huge, 0 / 0 }
+			for _, value in ipairs(invalid_values) do
+				local notifications = setup_with_capture({ cache = { kernel_list = value } })
+				assert.is_true(
+					has_warning(notifications, "cache%.kernel_list"),
+					"expected a config warning for " .. vim.inspect(value)
+				)
+			end
+		end)
+
+		it("ignores an invalid cache TTL so set/get still works", function()
+			local notifications = setup_with_capture({ cache = { kernel_list = "oops" } })
+			assert.is_true(has_warning(notifications, "cache%.kernel_list"))
+			local cache = require("pyworks.core.cache")
+			assert.has_no.errors(function()
+				cache.set("kernel_list_probe", "ok")
+			end)
+			assert.equals("ok", cache.get("kernel_list_probe"))
+		end)
+	end)
 end)
