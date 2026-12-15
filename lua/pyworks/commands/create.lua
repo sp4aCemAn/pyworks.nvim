@@ -4,6 +4,7 @@ local M = {}
 math.randomseed(vim.uv.hrtime())
 
 local cache = require("pyworks.core.cache")
+local cell_engine = require("pyworks.core.cell_engine")
 local error_handler = require("pyworks.core.error_handler")
 local jupytext = require("pyworks.notebook.jupytext")
 local notifications = require("pyworks.core.notifications")
@@ -119,7 +120,7 @@ vim.api.nvim_create_user_command("PyworksNewPython", function(opts)
 
 	-- Use the configured cell marker (default "# %%", or user-configured
 	-- e.g. "# COMMAND ----------" for Databricks workflows).
-	local marker = require("pyworks").get_config().cell_marker or "# %%"
+	local marker = cell_engine.get_marker()
 	local template = {
 		marker,
 		"import numpy as np",
