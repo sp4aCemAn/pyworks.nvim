@@ -91,6 +91,14 @@ local function is_valid_venv_name(value)
 		and not value:find("\\", 1, true)
 end
 
+local function is_valid_cell_marker(value)
+	return type(value) == "string"
+		and value ~= ""
+		and value:match("%S") ~= nil
+		and not value:find("\n", 1, true)
+		and not value:find("\r", 1, true)
+end
+
 -- Validate user config types (warns but doesn't crash)
 local function validate_config(user_opts)
 	if not user_opts or type(user_opts) ~= "table" then
@@ -122,6 +130,11 @@ local function validate_config(user_opts)
 				"python.preferred_venv_name should be a non-empty single path segment (not '.' or '..')"
 			)
 		end
+	end
+
+	-- Check cell_marker config
+	if user_opts.cell_marker ~= nil and not is_valid_cell_marker(user_opts.cell_marker) then
+		table.insert(warnings, "cell_marker should be a non-empty single-line string (not whitespace-only)")
 	end
 
 	-- Check notifications config
@@ -297,6 +310,9 @@ function M.setup(opts)
 	-- fall back to defaults here before any consumer sees the merged config.
 	if not is_valid_venv_name(config.python and config.python.preferred_venv_name) then
 		config.python.preferred_venv_name = default_config.python.preferred_venv_name
+	end
+	if not is_valid_cell_marker(config.cell_marker) then
+		config.cell_marker = default_config.cell_marker
 	end
 
 	-- Lists replace, never index-merge: tbl_deep_extend merges arrays

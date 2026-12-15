@@ -329,4 +329,30 @@ describe("pyworks", function()
 			assert.is_true(ok, tostring(err))
 		end)
 	end)
+
+	describe("cell_marker config", function()
+		it("accepts a valid custom marker", function()
+			local notifications, config = setup_with_capture({ cell_marker = "# COMMAND ----------" })
+			assert.equals("# COMMAND ----------", config.cell_marker)
+			assert.equals("# COMMAND ----------", require("pyworks.core.cell_engine").get_marker())
+			assert.is_false(has_warning(notifications, "cell_marker"))
+		end)
+
+		it("warns and falls back to default on invalid markers", function()
+			local invalid_markers = { 123, false, {}, "", "   ", "# %%\n" }
+			for _, marker in ipairs(invalid_markers) do
+				local notifications, config = setup_with_capture({ cell_marker = marker })
+				assert.equals(
+					"# %%",
+					config.cell_marker,
+					"invalid marker " .. vim.inspect(marker) .. " must fall back to # %%"
+				)
+				assert.equals("# %%", require("pyworks.core.cell_engine").get_marker())
+				assert.is_true(
+					has_warning(notifications, "cell_marker"),
+					"expected a config warning for " .. vim.inspect(marker)
+				)
+			end
+		end)
+	end)
 end)

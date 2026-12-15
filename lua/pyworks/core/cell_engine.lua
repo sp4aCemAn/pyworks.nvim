@@ -6,9 +6,22 @@ local config = {
 	cell_marker = "# %%",
 }
 
+local function is_valid_marker(marker)
+	return type(marker) == "string"
+		and marker ~= ""
+		and marker:match("%S") ~= nil
+		and not marker:find("\n", 1, true)
+		and not marker:find("\r", 1, true)
+end
+
 function M.configure(opts)
 	vim.validate({ opts = { opts, "table", true } })
-	config = vim.tbl_deep_extend("force", config, opts or {})
+	opts = opts or {}
+	-- Ignore invalid markers (keep the current/default marker) so the
+	-- pattern builders can never crash vim.pesc or match every line.
+	if is_valid_marker(opts.cell_marker) then
+		config.cell_marker = opts.cell_marker
+	end
 end
 
 function M.get_cell_pattern()
