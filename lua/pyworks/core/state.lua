@@ -24,6 +24,46 @@ local state_file = vim.fn.stdpath("data") .. "/pyworks_state.json"
 local save_timer = nil
 local SAVE_DEBOUNCE_MS = 500
 
+-- Whether a save failure has already been surfaced (reset on success)
+local save_failure_notified = false
+local notifying_save_failure = false
+
+local function is_finite_number(value)
+	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+end
+
+-- Check whether a value can be encoded as JSON without throwing (cycles
+-- included). Shared table references are fine; only cycles are rejected.
+local function is_json_serializable(value, seen)
+	local value_type = type(value)
+	if value_type == "nil" or value_type == "string" or value_type == "boolean" then
+		return true
+	end
+	if value_type == "number" then
+		return is_finite_number(value)
+	end
+	if value_type ~= "table" then
+		return false
+	end
+	seen = seen or {}
+	if seen[value] then
+		return false
+	end
+	seen[value] = true
+	for key, child in pairs(value) do
+		if not is_finite_number(key) and type(key) ~= "string" then
+			seen[value] = nil
+			return false
+		end
+		if not is_json_serializable(child, seen) then
+			seen[value] = nil
+			return false
+		end
+	end
+	seen[value] = nil
+	return true
+end
+
 -- Load state from disk
 local function load_persistent_state()
 	local file = io.open(state_file, "r")
@@ -33,28 +73,52 @@ local function load_persistent_state()
 
 	local content = file:read("*all")
 	file:close()
-
-	local ok, data = pcall(vim.json.decode, content)
-	if ok then
-		return data
+	if type(content) ~= "string" then
+		return {}
 	end
 
-	return {}
+	-- Only JSON objects are valid roots; arrays and primitives cannot hold
+	-- keyed state and would otherwise crash pairs() in M.init.
+	local trimmed = content:match("^%s*(.-)%s*$")
+	if not trimmed or trimmed:sub(1, 1) ~= "{" then
+		return {}
+	end
+
+	local ok, data = pcall(vim.json.decode, content)
+	if not ok or type(data) ~= "table" or data == vim.NIL then
+		return {}
+	end
+
+	-- Drop non-string keys and non-persistent disk keys (e.g. processing_*,
+	-- installing_essentials_*) instead of merging arbitrary keys into state.
+	local sanitized = {}
+	for key, value in pairs(data) do
+		if type(key) == "string" and (key:match("^persistent_") or key:match("^initialized_")) then
+			sanitized[key] = value
+		end
+	end
+
+	return sanitized
 end
 
 -- Save state to disk atomically (write to temp file, then rename)
 local function save_persistent_state()
-	-- Filter only persistent keys
+	-- Filter only persistent keys with JSON-serializable values; drop
+	-- invalid entries individually instead of failing the whole snapshot.
 	local persistent = {}
 	for key, value in pairs(state) do
-		if key:match("^persistent_") or key:match("^initialized_") then
+		if
+			type(key) == "string"
+			and (key:match("^persistent_") or key:match("^initialized_"))
+			and is_json_serializable(value)
+		then
 			persistent[key] = value
 		end
 	end
 
 	-- Encode to JSON
 	local ok, json_content = pcall(vim.json.encode, persistent)
-	if not ok then
+	if not ok or type(json_content) ~= "string" then
 		return false
 	end
 
@@ -72,6 +136,9 @@ local function save_persistent_state()
 	end)
 
 	if not write_ok then
+		pcall(function()
+			file:close()
+		end)
 		pcall(os.remove, temp_file)
 		return false
 	end
@@ -83,7 +150,29 @@ local function save_persistent_state()
 		return false
 	end
 
+	save_failure_notified = false
 	return true
+end
+
+-- Surface persistent-save failures once until a save succeeds. Lazy-require
+-- notifications (state <-> notifications cycle) behind a recursion guard;
+-- force ensures the error is displayed even in silent/ready modes.
+local function notify_save_failure()
+	if save_failure_notified or notifying_save_failure then
+		return
+	end
+	save_failure_notified = true
+	notifying_save_failure = true
+
+	local message = string.format("Failed to save pyworks state to %s", state_file)
+	local ok, notifications = pcall(require, "pyworks.core.notifications")
+	if ok and type(notifications) == "table" and type(notifications.notify) == "function" then
+		pcall(notifications.notify, message, vim.log.levels.ERROR, { force = true })
+	else
+		pcall(vim.notify, "[Pyworks] " .. message, vim.log.levels.ERROR)
+	end
+
+	notifying_save_failure = false
 end
 
 local function close_timer(timer)
@@ -109,7 +198,10 @@ local function schedule_save()
 		SAVE_DEBOUNCE_MS,
 		0,
 		vim.schedule_wrap(function()
-			save_persistent_state()
+			local saved = save_persistent_state()
+			if not saved then
+				notify_save_failure()
+			end
 			-- Close only this timer handle; a newer timer may have superseded
 			-- us while this callback was waiting in the schedule queue.
 			close_timer(timer)
@@ -170,7 +262,10 @@ end
 -- Track package installation
 function M.mark_package_installed(language, package)
 	local key = "installed_" .. language
-	local installed = state[key] or {}
+	local installed = state[key]
+	if type(installed) ~= "table" then
+		installed = {}
+	end
 	installed[package] = os.time()
 	set_state(key, installed)
 end
@@ -208,6 +303,8 @@ function M.get_session_duration()
 end
 
 -- Test helpers (M._name convention)
+M._is_json_serializable = is_json_serializable
+
 function M._get_state_file()
 	return state_file
 end
@@ -216,12 +313,29 @@ function M._get_save_timer()
 	return save_timer
 end
 
+function M._stop_save_timer()
+	if save_timer then
+		close_timer(save_timer)
+		save_timer = nil
+	end
+end
+
+function M._flush_save()
+	if save_timer then
+		close_timer(save_timer)
+		save_timer = nil
+	end
+	return save_persistent_state()
+end
+
 function M._reset()
 	state = {}
 	if save_timer then
 		close_timer(save_timer)
 		save_timer = nil
 	end
+	save_failure_notified = false
+	notifying_save_failure = false
 end
 
 return M
