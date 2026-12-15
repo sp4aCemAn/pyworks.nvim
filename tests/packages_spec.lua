@@ -563,4 +563,50 @@ describe("packages", function()
 			vim.fn.delete(root, "rf")
 		end)
 	end)
+
+	describe("detect_missing_packages normalization", function()
+		after_each(function()
+			package.loaded["pyworks.languages.python"] = nil
+			cache.invalidate_pattern("^installed_packages_")
+		end)
+
+		local function missing_for(import_lines, installed)
+			package.loaded["pyworks.languages.python"] = {
+				get_installed_packages = function(_, cb)
+					cb(installed)
+				end,
+			}
+			cache.invalidate_pattern("^installed_packages_")
+
+			local temp_file = vim.fn.tempname() .. ".py"
+			vim.fn.writefile(import_lines, temp_file)
+
+			local result
+			packages.detect_missing_packages(temp_file, "python", function(missing)
+				result = missing
+			end)
+
+			vim.fn.delete(temp_file)
+			return result
+		end
+
+		it("matches pydantic_settings against Pydantic-Settings", function()
+			assert.are.same({}, missing_for({ "import pydantic_settings" }, { "Pydantic-Settings" }))
+		end)
+
+		it("matches some_pkg against some-pkg", function()
+			assert.are.same({}, missing_for({ "import some_pkg" }, { "some-pkg" }))
+		end)
+
+		it("matches some_pkg against some.pkg", function()
+			assert.are.same({}, missing_for({ "import some_pkg" }, { "some.pkg" }))
+		end)
+
+		it("still reports genuinely missing packages", function()
+			assert.are.same(
+				{ "definitely_missing_pkg" },
+				missing_for({ "import requests", "import definitely_missing_pkg" }, { "requests" })
+			)
+		end)
+	end)
 end)

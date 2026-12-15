@@ -1040,10 +1040,11 @@ end
 function M.detect_missing_packages(filepath, language, callback)
 	local imports = M.scan_imports(filepath, language)
 	M.get_installed_packages(language, filepath, function(installed)
-		-- Convert installed list to a set for faster lookup
+		-- Convert installed list to a set for faster lookup, using PEP 503
+		-- normalization so "some_pkg" matches "some-pkg"/"Some.Pkg".
 		local installed_set = {}
 		for _, pkg in ipairs(installed) do
-			installed_set[pkg:lower()] = true
+			installed_set[normalize_package_name(pkg)] = true
 		end
 
 		local missing = {}
@@ -1053,8 +1054,8 @@ function M.detect_missing_packages(filepath, language, callback)
 				-- Map import name to package name
 				local package_name = M.map_import_to_package(import_name, language)
 
-				-- Check if installed
-				if not installed_set[package_name:lower()] then
+				-- Check if installed (normalized on both sides)
+				if not installed_set[normalize_package_name(package_name)] then
 					table.insert(missing, package_name)
 				end
 			end
