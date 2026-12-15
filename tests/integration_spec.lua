@@ -528,9 +528,21 @@ describe("integration", function()
 		end)
 
 		it("should allow forced notifications to bypass suppression", function()
-			notifications.notify("forced msg", vim.log.levels.INFO, { force = true })
-			notifications.notify("forced msg", vim.log.levels.INFO, { force = true })
-			-- Both should go through (force bypasses suppression check at notification level)
+			local original_notify = vim.notify
+			local displayed = {}
+			vim.notify = function(msg, level)
+				displayed[#displayed + 1] = { msg = msg, level = level }
+			end
+			local ok, err = pcall(function()
+				notifications.notify("forced msg", vim.log.levels.INFO, { force = true })
+				notifications.notify("forced msg", vim.log.levels.INFO, { force = true })
+			end)
+			vim.notify = original_notify
+			assert.is_true(ok, tostring(err))
+			assert.are.equal(2, #displayed, "force should bypass dedup/suppression for both calls")
+			assert.are.equal("forced msg", displayed[1].msg)
+			assert.are.equal(vim.log.levels.INFO, displayed[1].level)
+			assert.are.equal("forced msg", displayed[2].msg)
 		end)
 
 		it("should configure debug mode", function()
@@ -637,13 +649,51 @@ describe("integration", function()
 			assert.is_false(utils.check_python_import(""))
 		end)
 
-		it("should accept valid Python module names", function()
+		it("should accept valid Python module names and build import argv", function()
 			local utils = require("pyworks.utils")
-			-- Pattern check only (doesn't actually import)
-			assert.is_truthy(("numpy"):match("^[%w_%.]+$"))
-			assert.is_truthy(("jupyter_client"):match("^[%w_%.]+$"))
-			assert.is_truthy(("PIL.Image"):match("^[%w_%.]+$"))
-			assert.is_truthy(("xml.etree.ElementTree"):match("^[%w_%.]+$"))
+			local calls = {}
+			local original_system = utils.system_with_timeout
+			local old_python = vim.g.python3_host_prog
+			utils.system_with_timeout = function(argv, timeout)
+				calls[#calls + 1] = { argv = argv, timeout = timeout }
+				return true, "", 0
+			end
+			local ok, err = pcall(function()
+				-- Other tests may have run setup() and set a host python; start clean.
+				vim.g.python3_host_prog = nil
+				for _, name in ipairs({ "numpy", "jupyter_client", "PIL.Image", "xml.etree.ElementTree" }) do
+					assert.is_true(utils.check_python_import(name), "should accept " .. name)
+				end
+				assert.are.equal(4, #calls)
+				local expected_calls = {
+					{ "python3", "-c", "import numpy" },
+					{ "python3", "-c", "import jupyter_client" },
+					{ "python3", "-c", "import PIL.Image" },
+					{ "python3", "-c", "import xml.etree.ElementTree" },
+				}
+				for i, expected in ipairs(expected_calls) do
+					assert.are.same(expected, calls[i].argv)
+					assert.are.equal(30000, calls[i].timeout)
+				end
+
+				-- Invalid names must be rejected before any subprocess call.
+				calls = {}
+				assert.is_false(utils.check_python_import("os; import subprocess"))
+				assert.is_false(utils.check_python_import("__import__('os')"))
+				assert.is_false(utils.check_python_import("os\nimport subprocess"))
+				assert.is_false(utils.check_python_import(nil))
+				assert.are.equal(0, #calls, "invalid module names must not spawn python")
+
+				-- Configured Python host is honored in argv[1].
+				vim.g.python3_host_prog = "/custom/python"
+				calls = {}
+				assert.is_true(utils.check_python_import("PIL.Image"))
+				assert.are.equal("/custom/python", calls[1].argv[1])
+				assert.are.equal("import PIL.Image", calls[1].argv[3])
+			end)
+			utils.system_with_timeout = original_system
+			vim.g.python3_host_prog = old_python
+			assert.is_true(ok, tostring(err))
 		end)
 
 		it("should have no sh -c patterns in any source file", function()
