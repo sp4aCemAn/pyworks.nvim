@@ -2,6 +2,15 @@
 -- Tests setup function and command registration
 
 describe("pyworks", function()
+	local function clear_pyworks_commands()
+		local commands = vim.api.nvim_get_commands({ builtin = false })
+		for name in pairs(commands) do
+			if name:match("^Pyworks") then
+				pcall(vim.api.nvim_del_user_command, name)
+			end
+		end
+	end
+
 	local function setup_with_capture(opts)
 		vim.g.pyworks_setup_complete = nil
 		package.loaded["pyworks"] = nil
@@ -32,9 +41,19 @@ describe("pyworks", function()
 	before_each(function()
 		-- Clear setup flag to allow re-running setup
 		vim.g.pyworks_setup_complete = nil
-		-- Clear any cached modules
+		-- Clear any cached modules (fresh config/module state per test)
 		package.loaded["pyworks"] = nil
 		package.loaded["pyworks.init"] = nil
+		package.loaded["pyworks.utils"] = nil
+		package.loaded["pyworks.languages.python"] = nil
+		package.loaded["pyworks.core.packages"] = nil
+		package.loaded["pyworks.core.cache"] = nil
+		package.loaded["pyworks.core.cell_engine"] = nil
+		package.loaded["pyworks.commands.create"] = nil
+		package.loaded["pyworks.commands.format_cell"] = nil
+		vim.env.VIRTUAL_ENV = nil
+		vim.env.CONDA_PREFIX = nil
+		clear_pyworks_commands()
 	end)
 
 	describe("setup", function()
@@ -149,7 +168,9 @@ describe("pyworks", function()
 		end)
 
 		it("should register PyworksDiagnostics command", function()
-			require("pyworks")
+			local pyworks = require("pyworks")
+			pyworks.setup()
+
 			local exists = vim.fn.exists(":PyworksDiagnostics") == 2
 
 			assert.is_true(exists, "PyworksDiagnostics command should be registered")
