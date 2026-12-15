@@ -86,29 +86,38 @@ local function save_persistent_state()
 	return true
 end
 
+local function close_timer(timer)
+	if timer and not timer:is_closing() then
+		timer:stop()
+		timer:close()
+	end
+end
+
 -- Debounced save (coalesces multiple rapid saves into one)
 local function schedule_save()
 	if save_timer then
-		save_timer:stop()
-		save_timer:close()
+		close_timer(save_timer)
 		save_timer = nil
 	end
 
-	save_timer = vim.uv.new_timer()
-	if save_timer then
-		save_timer:start(
-			SAVE_DEBOUNCE_MS,
-			0,
-			vim.schedule_wrap(function()
-				save_persistent_state()
-				if save_timer then
-					save_timer:stop()
-					save_timer:close()
-					save_timer = nil
-				end
-			end)
-		)
+	local timer = vim.uv.new_timer()
+	if not timer then
+		return
 	end
+	save_timer = timer
+	timer:start(
+		SAVE_DEBOUNCE_MS,
+		0,
+		vim.schedule_wrap(function()
+			save_persistent_state()
+			-- Close only this timer handle; a newer timer may have superseded
+			-- us while this callback was waiting in the schedule queue.
+			close_timer(timer)
+			if save_timer == timer then
+				save_timer = nil
+			end
+		end)
+	)
 end
 
 -- Initialize state from disk
@@ -196,6 +205,23 @@ function M.get_session_duration()
 		return os.time() - state.session_start
 	end
 	return 0
+end
+
+-- Test helpers (M._name convention)
+function M._get_state_file()
+	return state_file
+end
+
+function M._get_save_timer()
+	return save_timer
+end
+
+function M._reset()
+	state = {}
+	if save_timer then
+		close_timer(save_timer)
+		save_timer = nil
+	end
 end
 
 return M
