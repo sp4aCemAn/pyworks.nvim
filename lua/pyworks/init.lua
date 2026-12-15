@@ -321,8 +321,8 @@ function M.setup(opts)
 		config.cell_marker = default_config.cell_marker
 	end
 
-	-- Lists replace, never index-merge: tbl_deep_extend merges arrays
-	-- element-wise, so a user-supplied short list leaks the default tail.
+	-- Lists replace wholesale: vim.tbl_deep_extend replaces arrays on Neovim
+	-- >= 0.10 (no element-wise merge); keep the user's md_formatter argv verbatim.
 	if opts.notebooks and opts.notebooks.md_formatter then
 		config.notebooks.md_formatter = opts.notebooks.md_formatter
 	end

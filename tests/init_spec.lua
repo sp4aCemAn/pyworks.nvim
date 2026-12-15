@@ -378,4 +378,43 @@ describe("pyworks", function()
 			assert.equals("ok", cache.get("kernel_list_probe"))
 		end)
 	end)
+
+	describe("list replacement", function()
+		it("replaces python.essentials wholesale (shorter and empty)", function()
+			local _, config = setup_with_capture({ python = { essentials = { "pynvim" } } })
+			assert.same({ "pynvim" }, config.python.essentials)
+
+			local _, empty_config = setup_with_capture({ python = { essentials = {} } })
+			assert.same({}, empty_config.python.essentials)
+
+			-- module-level python.configure has the same replace semantics
+			package.loaded["pyworks.languages.python"] = nil
+			local python = require("pyworks.languages.python")
+			python.configure({ essentials = { "only_pkg" } })
+			assert.same({ "only_pkg" }, python._get_config().essentials)
+			python.configure({ essentials = {} })
+			assert.same({}, python._get_config().essentials)
+		end)
+
+		it("replaces packages.custom_package_prefixes wholesale (shorter and empty)", function()
+			local _, config = setup_with_capture({ packages = { custom_package_prefixes = { "^only_" } } })
+			assert.same({ "^only_" }, config.packages.custom_package_prefixes)
+			local packages = require("pyworks.core.packages")
+			assert.is_false(packages.is_custom_package("my_thing", "python"))
+			assert.is_true(packages.is_custom_package("only_thing", "python"))
+
+			local _, empty_config = setup_with_capture({ packages = { custom_package_prefixes = {} } })
+			assert.same({}, empty_config.packages.custom_package_prefixes)
+		end)
+
+		it("packages.configure module-level replaces arrays", function()
+			package.loaded["pyworks.core.packages"] = nil
+			local packages = require("pyworks.core.packages")
+			packages.configure({ custom_package_prefixes = { "^only_" } })
+			assert.is_false(packages.is_custom_package("my_thing", "python"))
+			assert.is_true(packages.is_custom_package("only_thing", "python"))
+			packages.configure({ custom_package_prefixes = {} })
+			assert.is_false(packages.is_custom_package("only_thing", "python"))
+		end)
+	end)
 end)
