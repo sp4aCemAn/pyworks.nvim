@@ -564,6 +564,61 @@ describe("packages", function()
 		end)
 	end)
 
+	describe("deterministic import ordering", function()
+		it("returns scan_imports results sorted and stable across rescans", function()
+			local temp_file = vim.fn.tempname() .. ".py"
+			vim.fn.writefile({
+				"import zeta_pkg",
+				"from middle_pkg import thing",
+				"import alpha_pkg",
+			}, temp_file)
+
+			local expected = { "alpha_pkg", "middle_pkg", "zeta_pkg" }
+			local first = packages.scan_imports(temp_file, "python")
+			assert.are.same(expected, first)
+
+			-- Bypass the cache to exercise extraction again.
+			cache.invalidate("imports_" .. temp_file .. "_python")
+			local second = packages.scan_imports(temp_file, "python")
+			assert.are.same(expected, second)
+			assert.are.same(first, second)
+
+			vim.fn.delete(temp_file)
+		end)
+
+		it("returns detect_missing_packages results sorted", function()
+			local temp_file = vim.fn.tempname() .. ".py"
+			vim.fn.writefile({
+				"import zeta_missing_pkg",
+				"import alpha_missing_pkg",
+				"import middle_missing_pkg",
+			}, temp_file)
+
+			package.loaded["pyworks.languages.python"] = {
+				get_installed_packages = function(_, cb)
+					cb({})
+				end,
+			}
+			cache.invalidate_pattern("^installed_packages_")
+
+			local results = {}
+			packages.detect_missing_packages(temp_file, "python", function(missing)
+				table.insert(results, missing)
+			end)
+			packages.detect_missing_packages(temp_file, "python", function(missing)
+				table.insert(results, missing)
+			end)
+
+			local expected = { "alpha_missing_pkg", "middle_missing_pkg", "zeta_missing_pkg" }
+			assert.are.same(expected, results[1])
+			assert.are.same(expected, results[2])
+
+			package.loaded["pyworks.languages.python"] = nil
+			cache.invalidate_pattern("^installed_packages_")
+			vim.fn.delete(temp_file)
+		end)
+	end)
+
 	describe("detect_missing_packages normalization", function()
 		after_each(function()
 			package.loaded["pyworks.languages.python"] = nil

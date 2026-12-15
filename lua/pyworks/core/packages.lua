@@ -921,7 +921,9 @@ local function extract_python_imports(content)
 		end
 	end
 
-	return vim.tbl_keys(imports)
+	local names = vim.tbl_keys(imports)
+	table.sort(names)
+	return names
 end
 
 -- Scan file for imports
@@ -1061,6 +1063,7 @@ function M.detect_missing_packages(filepath, language, callback)
 			end
 		end
 
+		table.sort(missing)
 		callback(missing)
 	end)
 end
