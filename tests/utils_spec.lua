@@ -180,23 +180,36 @@ describe("utils", function()
 	end)
 
 	describe("has_venv", function()
-		it("should return a boolean from has_venv", function()
-			local result = require("pyworks.utils").has_venv()
-			assert.is_boolean(result)
+		local saved_cwd
+		local saved_virtual_env
+		local saved_conda_prefix
+		local temp_dir
+
+		before_each(function()
+			saved_cwd = vim.fn.getcwd()
+			saved_virtual_env = vim.env.VIRTUAL_ENV
+			saved_conda_prefix = vim.env.CONDA_PREFIX
+			temp_dir = vim.fn.tempname()
+			vim.fn.mkdir(temp_dir, "p")
+			vim.fn.chdir(temp_dir)
+			vim.env.VIRTUAL_ENV = nil
+			vim.env.CONDA_PREFIX = nil
+			-- configure() clears the path cache so has_venv resolves from cwd
+			utils.configure({ preferred_venv_name = ".venv" })
 		end)
 
-		it("should return false when .venv does not exist", function()
-			local temp_dir = vim.fn.tempname()
-			vim.fn.mkdir(temp_dir, "p")
-			local test_file = temp_dir .. "/test.py"
-			vim.fn.writefile({ "" }, test_file)
-
-			-- Test by checking the directory directly
-			local venv_path = temp_dir .. "/.venv"
-			local exists = vim.fn.isdirectory(venv_path) == 1
-
-			assert.is_false(exists)
+		after_each(function()
+			vim.fn.chdir(saved_cwd)
+			vim.env.VIRTUAL_ENV = saved_virtual_env
+			vim.env.CONDA_PREFIX = saved_conda_prefix
+			utils.configure({ preferred_venv_name = ".venv" })
 			vim.fn.delete(temp_dir, "rf")
+		end)
+
+		it("should return false without a venv and true after it exists", function()
+			assert.is_false(utils.has_venv())
+			vim.fn.mkdir(temp_dir .. "/.venv", "p")
+			assert.is_true(utils.has_venv())
 		end)
 	end)
 
@@ -542,32 +555,83 @@ describe("utils", function()
 	end)
 
 	describe("check_python_import security", function()
-		local utils
+		local utils_mod
+		local original_module
+		local original_host_prog
 
 		before_each(function()
+			original_module = package.loaded["pyworks.utils"]
 			package.loaded["pyworks.utils"] = nil
-			utils = require("pyworks.utils")
+			utils_mod = require("pyworks.utils")
+			original_host_prog = vim.g.python3_host_prog
+			vim.g.python3_host_prog = "/fake/python3"
 		end)
 
-		it("should reject module names with semicolons", function()
-			local result = utils.check_python_import("os; import subprocess")
+		after_each(function()
+			vim.g.python3_host_prog = original_host_prog
+			package.loaded["pyworks.utils"] = original_module
+		end)
+
+		it("should reject module names with semicolons without invoking system", function()
+			local calls = 0
+			utils_mod.system_with_timeout = function()
+				calls = calls + 1
+				return true, "", 0
+			end
+			local result = utils_mod.check_python_import("os; import subprocess")
 			assert.is_false(result)
+			assert.equals(0, calls)
 		end)
 
-		it("should reject module names with spaces", function()
-			local result = utils.check_python_import("os import sys")
+		it("should reject module names with spaces without invoking system", function()
+			local calls = 0
+			utils_mod.system_with_timeout = function()
+				calls = calls + 1
+				return true, "", 0
+			end
+			local result = utils_mod.check_python_import("os import sys")
 			assert.is_false(result)
+			assert.equals(0, calls)
 		end)
 
-		it("should reject nil module name", function()
-			local result = utils.check_python_import(nil)
+		it("should reject nil module name without invoking system", function()
+			local calls = 0
+			utils_mod.system_with_timeout = function()
+				calls = calls + 1
+				return true, "", 0
+			end
+			local result = utils_mod.check_python_import(nil)
 			assert.is_false(result)
+			assert.equals(0, calls)
 		end)
 
-		it("should accept valid dotted module names pattern", function()
-			assert.is_truthy(("numpy"):match("^[%w_%.]+$"))
-			assert.is_truthy(("jupyter_client"):match("^[%w_%.]+$"))
-			assert.is_truthy(("PIL.Image"):match("^[%w_%.]+$"))
+		it("should accept valid dotted module names with expected argv", function()
+			local calls = {}
+			utils_mod.system_with_timeout = function(cmd, timeout)
+				table.insert(calls, { cmd = cmd, timeout = timeout })
+				return true, "", 0
+			end
+
+			assert.is_true(utils_mod.check_python_import("numpy"))
+			assert.is_true(utils_mod.check_python_import("jupyter_client"))
+			assert.is_true(utils_mod.check_python_import("PIL.Image"))
+			assert.equals(3, #calls)
+			for _, call in ipairs(calls) do
+				assert.equals(30000, call.timeout)
+				assert.equals("/fake/python3", call.cmd[1])
+				assert.equals("-c", call.cmd[2])
+				assert.equals(3, #call.cmd)
+			end
+			assert.equals("import numpy", calls[1].cmd[3])
+			assert.equals("import jupyter_client", calls[2].cmd[3])
+			assert.equals("import PIL.Image", calls[3].cmd[3])
+		end)
+
+		it("should return false when the system probe fails", function()
+			utils_mod.system_with_timeout = function()
+				return false, "ImportError", 1
+			end
+			assert.is_false(utils_mod.check_python_import("numpy"))
 		end)
 	end)
 
