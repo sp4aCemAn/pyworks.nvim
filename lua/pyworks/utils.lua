@@ -1,5 +1,11 @@
 local M = {}
 
+local DEFAULT_VENV_NAME = ".venv"
+
+local config = {
+	preferred_venv_name = DEFAULT_VENV_NAME,
+}
+
 -- Cache for project path lookups (simple internal cache)
 local cache = {
 	cwd = nil,
@@ -9,6 +15,41 @@ local cache = {
 }
 
 -- Note: For general caching, use require("pyworks.core.cache") instead
+
+local function is_valid_venv_name(name)
+	return type(name) == "string"
+		and name ~= ""
+		and name ~= "."
+		and name ~= ".."
+		and name:match("^%s*$") == nil
+		and not name:find("/", 1, true)
+		and not name:find("\\", 1, true)
+end
+
+local function clear_path_cache()
+	cache.cwd = nil
+	cache.project_dir = nil
+	cache.venv_path = nil
+	cache.last_cwd_check = nil
+end
+
+local function venv_path_for(project_dir)
+	return project_dir .. "/" .. config.preferred_venv_name
+end
+
+-- Configure path resolution. Invalid preferred_venv_name values are ignored
+-- (keeping the current/default name); init.setup validates and normalizes the
+-- user config before calling this.
+function M.configure(opts)
+	vim.validate({ opts = { opts, "table", true } })
+	opts = opts or {}
+	if is_valid_venv_name(opts.preferred_venv_name) then
+		config.preferred_venv_name = opts.preferred_venv_name
+	end
+	-- Cached paths embed the configured venv name: drop them on any
+	-- configure call so the next lookup resolves in the current scope.
+	clear_path_cache()
+end
 
 -- Check if virtual environment exists
 function M.has_venv()
@@ -112,7 +153,8 @@ function M.get_project_paths(filepath)
 		-- Validate the path exists
 		if vim.fn.filereadable(abs_filepath) ~= 1 then
 			-- If file doesn't exist, use cwd as base
-			return vim.fn.getcwd(), vim.fn.getcwd() .. "/.venv"
+			local cwd = vim.fn.getcwd()
+			return cwd, venv_path_for(cwd)
 		end
 
 		-- SMART LOGIC: Find the project root by walking up the directory tree
@@ -133,7 +175,15 @@ function M.get_project_paths(filepath)
 
 	cache.cwd = cache_key
 	cache.project_dir = project_dir
-	local local_venv = project_dir .. "/.venv"
+	local local_venv = venv_path_for(project_dir)
+	if vim.fn.isdirectory(local_venv) ~= 1 then
+		-- Legacy fallback: keep finding an existing .venv when a custom name is
+		-- configured but the project still uses the default layout.
+		local legacy_venv = project_dir .. "/" .. DEFAULT_VENV_NAME
+		if config.preferred_venv_name ~= DEFAULT_VENV_NAME and vim.fn.isdirectory(legacy_venv) == 1 then
+			local_venv = legacy_venv
+		end
+	end
 	cache.venv_path = local_venv
 	if vim.fn.isdirectory(local_venv) ~= 1 then
 		if vim.env.VIRTUAL_ENV and vim.fn.isdirectory(vim.env.VIRTUAL_ENV) == 1 then
@@ -192,8 +242,15 @@ end
 
 -- Find project root by looking for markers
 function M.find_project_root(start_dir)
+	-- Configured venv name first, legacy .venv as secondary marker when the
+	-- configured name differs (existing projects keep being recognized).
 	local markers = {
-		".venv", -- Virtual environment (highest priority)
+		config.preferred_venv_name, -- Virtual environment (highest priority)
+	}
+	if config.preferred_venv_name ~= DEFAULT_VENV_NAME then
+		table.insert(markers, DEFAULT_VENV_NAME)
+	end
+	for _, marker in ipairs({
 		"pyproject.toml", -- Modern Python project
 		"setup.py", -- Python package
 		"requirements.txt", -- Python requirements
@@ -211,7 +268,9 @@ function M.find_project_root(start_dir)
 		".dvcignore", -- DVC project
 		"uv.lock", -- UV lock file
 		".git", -- Git repository (lower priority)
-	}
+	}) do
+		table.insert(markers, marker)
+	end
 
 	local current = start_dir
 	local last = ""

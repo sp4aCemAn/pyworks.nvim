@@ -200,6 +200,155 @@ describe("utils", function()
 		end)
 	end)
 
+	describe("preferred_venv_name", function()
+		local saved_cwd
+		local saved_virtual_env
+		local saved_conda_prefix
+		local saved_utils_module
+		local saved_python_module
+		local saved_host_prog
+		local temp_dirs
+		local fresh_utils
+
+		local function make_temp_dir()
+			local dir = vim.fn.tempname()
+			vim.fn.mkdir(dir, "p")
+			table.insert(temp_dirs, dir)
+			return dir
+		end
+
+		before_each(function()
+			saved_cwd = vim.fn.getcwd()
+			saved_virtual_env = vim.env.VIRTUAL_ENV
+			saved_conda_prefix = vim.env.CONDA_PREFIX
+			saved_utils_module = package.loaded["pyworks.utils"]
+			saved_python_module = package.loaded["pyworks.languages.python"]
+			saved_host_prog = vim.g.python3_host_prog
+			temp_dirs = {}
+			vim.env.VIRTUAL_ENV = nil
+			vim.env.CONDA_PREFIX = nil
+			package.loaded["pyworks.utils"] = nil
+			package.loaded["pyworks.languages.python"] = nil
+			fresh_utils = require("pyworks.utils")
+		end)
+
+		after_each(function()
+			vim.fn.chdir(saved_cwd)
+			vim.env.VIRTUAL_ENV = saved_virtual_env
+			vim.env.CONDA_PREFIX = saved_conda_prefix
+			vim.g.python3_host_prog = saved_host_prog
+			package.loaded["pyworks.utils"] = saved_utils_module
+			package.loaded["pyworks.languages.python"] = saved_python_module
+			for _, dir in ipairs(temp_dirs) do
+				vim.fn.delete(dir, "rf")
+			end
+		end)
+
+		it("resolves the configured name first, then legacy .venv", function()
+			local project = make_temp_dir()
+			vim.fn.writefile({ "" }, project .. "/pyproject.toml")
+			vim.fn.mkdir(project .. "/.venv", "p")
+			vim.fn.mkdir(project .. "/.customvenv", "p")
+			local test_file = project .. "/test.py"
+			vim.fn.writefile({ "" }, test_file)
+
+			fresh_utils.configure({ preferred_venv_name = ".customvenv" })
+			local project_dir, venv_path = fresh_utils.get_project_paths(test_file)
+			assert.equals(project, project_dir)
+			assert.equals(project .. "/.customvenv", venv_path)
+
+			-- Legacy fallback when the configured name does not exist.
+			local legacy_project = make_temp_dir()
+			vim.fn.writefile({ "" }, legacy_project .. "/pyproject.toml")
+			vim.fn.mkdir(legacy_project .. "/.venv", "p")
+			local legacy_file = legacy_project .. "/test.py"
+			vim.fn.writefile({ "" }, legacy_file)
+
+			local legacy_project_dir, legacy_venv_path = fresh_utils.get_project_paths(legacy_file)
+			assert.equals(legacy_project, legacy_project_dir)
+			assert.equals(legacy_project .. "/.venv", legacy_venv_path)
+		end)
+
+		it("uses the configured name for the nonexistent-file fallback", function()
+			local project = make_temp_dir()
+			vim.fn.chdir(project)
+			local cwd = vim.fn.getcwd()
+			fresh_utils.configure({ preferred_venv_name = ".customvenv" })
+
+			local project_dir, venv_path = fresh_utils.get_project_paths("/nonexistent/path/file.py")
+			assert.equals(cwd, project_dir)
+			assert.equals(cwd .. "/.customvenv", venv_path)
+		end)
+
+		it("find_project_root recognizes configured and legacy markers", function()
+			local configured_project = make_temp_dir()
+			vim.fn.mkdir(configured_project .. "/nested/deep", "p")
+			vim.fn.mkdir(configured_project .. "/.customvenv", "p")
+
+			local legacy_project = make_temp_dir()
+			vim.fn.mkdir(legacy_project .. "/nested/deep", "p")
+			vim.fn.mkdir(legacy_project .. "/.venv", "p")
+
+			fresh_utils.configure({ preferred_venv_name = ".customvenv" })
+			assert.equals(configured_project, fresh_utils.find_project_root(configured_project .. "/nested/deep"))
+			assert.equals(legacy_project, fresh_utils.find_project_root(legacy_project .. "/nested/deep"))
+		end)
+
+		it("clears cached paths when reconfigured", function()
+			local project = make_temp_dir()
+			vim.fn.writefile({ "" }, project .. "/pyproject.toml")
+			vim.fn.mkdir(project .. "/.first", "p")
+			vim.fn.mkdir(project .. "/.second", "p")
+			local test_file = project .. "/test.py"
+			vim.fn.writefile({ "" }, test_file)
+
+			fresh_utils.configure({ preferred_venv_name = ".first" })
+			local _, first_venv = fresh_utils.get_project_paths(test_file)
+			assert.equals(project .. "/.first", first_venv)
+
+			fresh_utils.configure({ preferred_venv_name = ".second" })
+			local _, second_venv = fresh_utils.get_project_paths(test_file)
+			assert.equals(project .. "/.second", second_venv)
+		end)
+
+		it("ignores invalid names and validates the opts argument", function()
+			local invalid_names = { "", "   ", "a/b", "a\\b", ".", "..", 123, false, {} }
+			for _, name in ipairs(invalid_names) do
+				assert.has_no.errors(function()
+					fresh_utils.configure({ preferred_venv_name = name })
+				end)
+			end
+			assert.has_error(function()
+				fresh_utils.configure("not-a-table")
+			end)
+
+			local project = make_temp_dir()
+			vim.fn.chdir(project)
+			local cwd = vim.fn.getcwd()
+			local project_dir, venv_path = fresh_utils.get_project_paths("/nonexistent/path/file.py")
+			assert.equals(cwd, project_dir)
+			assert.equals(cwd .. "/.venv", venv_path)
+		end)
+
+		it("setup_python_host uses the configured venv", function()
+			local project = make_temp_dir()
+			vim.fn.writefile({ "" }, project .. "/pyproject.toml")
+			vim.fn.mkdir(project .. "/.customvenv/bin", "p")
+			local python_bin = project .. "/.customvenv/bin/python3"
+			vim.fn.writefile({ "#!/bin/sh\nexit 0\n" }, python_bin)
+			vim.uv.fs_chmod(python_bin, 493) -- 0755
+			local test_file = project .. "/test.py"
+			vim.fn.writefile({ "" }, test_file)
+
+			fresh_utils.configure({ preferred_venv_name = ".customvenv" })
+			vim.g.python3_host_prog = nil
+			local python = require("pyworks.languages.python")
+			python.setup_python_host(test_file)
+
+			assert.equals(python_bin, vim.g.python3_host_prog)
+		end)
+	end)
+
 	describe("path utilities", function()
 		it("path_join should concatenate paths", function()
 			local result = utils.path_join("foo", "bar", "baz.txt")

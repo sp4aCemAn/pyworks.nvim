@@ -2,6 +2,32 @@
 -- Tests setup function and command registration
 
 describe("pyworks", function()
+	local function setup_with_capture(opts)
+		vim.g.pyworks_setup_complete = nil
+		package.loaded["pyworks"] = nil
+		package.loaded["pyworks.init"] = nil
+		local notifications = {}
+		local notify_orig = vim.notify
+		vim.notify = function(msg, level)
+			table.insert(notifications, { msg = tostring(msg), level = level })
+		end
+		local ok, err = pcall(function()
+			require("pyworks").setup(opts)
+		end)
+		vim.notify = notify_orig
+		assert.is_true(ok, "setup() must not error: " .. tostring(err))
+		return notifications, require("pyworks").get_config()
+	end
+
+	local function has_warning(notifications, pattern)
+		for _, n in ipairs(notifications) do
+			if n.msg:match(pattern) then
+				return true
+			end
+		end
+		return false
+	end
+
 	-- Reset state before each test
 	before_each(function()
 		-- Clear setup flag to allow re-running setup
@@ -243,6 +269,64 @@ describe("pyworks", function()
 				end
 			end
 			assert.is_true(found, "expected a config warning mentioning packages.sync_scope")
+		end)
+	end)
+
+	describe("preferred_venv_name config", function()
+		it("accepts a valid single-segment custom name", function()
+			local notifications, config = setup_with_capture({ python = { preferred_venv_name = ".myvenv" } })
+			assert.equals(".myvenv", config.python.preferred_venv_name)
+			assert.is_false(has_warning(notifications, "preferred_venv_name"))
+		end)
+
+		it("warns and falls back to .venv on invalid names", function()
+			local invalid_names = { 123, false, {}, "", "   ", "a/b", "a\\b", ".", ".." }
+			for _, name in ipairs(invalid_names) do
+				local notifications, config = setup_with_capture({ python = { preferred_venv_name = name } })
+				assert.equals(
+					".venv",
+					config.python.preferred_venv_name,
+					"invalid name " .. vim.inspect(name) .. " must fall back to .venv"
+				)
+				assert.is_true(
+					has_warning(notifications, "preferred_venv_name"),
+					"expected a config warning for " .. vim.inspect(name)
+				)
+			end
+		end)
+
+		it("setup_python_host resolves the configured venv during setup", function()
+			local temp_dir = vim.fn.tempname()
+			vim.fn.mkdir(temp_dir .. "/.myvenv/bin", "p")
+			local python_bin = temp_dir .. "/.myvenv/bin/python3"
+			vim.fn.writefile({ "#!/bin/sh\nexit 0\n" }, python_bin)
+			vim.uv.fs_chmod(python_bin, 493) -- 0755
+
+			local saved_cwd = vim.fn.getcwd()
+			local saved_host = vim.g.python3_host_prog
+			local saved_package_path = package.path
+			local repo_root = vim.fn.fnamemodify(saved_cwd, ":p")
+			package.path = repo_root .. "lua/?.lua;" .. repo_root .. "lua/?/init.lua;" .. package.path
+			vim.fn.chdir(temp_dir)
+			local cwd = vim.fn.getcwd()
+			local expected_python = cwd .. "/.myvenv/bin/python3"
+			vim.g.python3_host_prog = nil
+
+			local ok, err = pcall(function()
+				local pyworks = require("pyworks")
+				pyworks.setup({ python = { preferred_venv_name = ".myvenv", auto_install_essentials = false } })
+				assert.equals(".myvenv", pyworks.get_config().python.preferred_venv_name)
+				assert.equals(expected_python, vim.g.python3_host_prog)
+				local project_dir, venv_path = require("pyworks.utils").get_project_paths()
+				assert.equals(cwd, project_dir)
+				assert.equals(cwd .. "/.myvenv", venv_path)
+			end)
+
+			vim.fn.chdir(saved_cwd)
+			package.path = saved_package_path
+			vim.g.python3_host_prog = saved_host
+			vim.fn.delete(temp_dir, "rf")
+			assert.is_true(ok, tostring(err))
 		end)
 	end)
 end)

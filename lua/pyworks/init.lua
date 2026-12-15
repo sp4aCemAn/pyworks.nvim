@@ -81,6 +81,16 @@ local default_config = {
 -- Plugin configuration
 local config = {}
 
+local function is_valid_venv_name(value)
+	return type(value) == "string"
+		and value ~= ""
+		and value ~= "."
+		and value ~= ".."
+		and value:match("^%s*$") == nil
+		and not value:find("/", 1, true)
+		and not value:find("\\", 1, true)
+end
+
 -- Validate user config types (warns but doesn't crash)
 local function validate_config(user_opts)
 	if not user_opts or type(user_opts) ~= "table" then
@@ -102,6 +112,15 @@ local function validate_config(user_opts)
 		end
 		if user_opts.python.essentials ~= nil and type(user_opts.python.essentials) ~= "table" then
 			table.insert(warnings, "python.essentials should be a table/array")
+		end
+		if
+			user_opts.python.preferred_venv_name ~= nil
+			and not is_valid_venv_name(user_opts.python.preferred_venv_name)
+		then
+			table.insert(
+				warnings,
+				"python.preferred_venv_name should be a non-empty single path segment (not '.' or '..')"
+			)
 		end
 	end
 
@@ -268,6 +287,29 @@ function M.setup(opts)
 		return
 	end
 
+	-- Validate user config before merging (warns on type mismatches)
+	validate_config(opts)
+
+	-- Merge user configuration with defaults
+	config = vim.tbl_deep_extend("force", default_config, opts or {})
+
+	-- Normalize invalid values after warning: validate_config only warns, so
+	-- fall back to defaults here before any consumer sees the merged config.
+	if not is_valid_venv_name(config.python and config.python.preferred_venv_name) then
+		config.python.preferred_venv_name = default_config.python.preferred_venv_name
+	end
+
+	-- Lists replace, never index-merge: tbl_deep_extend merges arrays
+	-- element-wise, so a user-supplied short list leaks the default tail.
+	if opts.notebooks and opts.notebooks.md_formatter then
+		config.notebooks.md_formatter = opts.notebooks.md_formatter
+	end
+
+	-- Scope utils path helpers (venv naming, project-root markers) to the
+	-- normalized config before any deferred dependency timer can run.
+	local utils = require("pyworks.utils")
+	utils.configure(config.python)
+
 	-- Set molten globals early so they are available before kernel init.
 	-- These must be set before MoltenInit reads them.
 	vim.g.molten_virt_text_max_lines = (opts.molten and opts.molten.virt_text_max_lines)
@@ -288,18 +330,6 @@ function M.setup(opts)
 	if not opts.skip_keymaps then
 		vim.keymap.set("n", "<leader>pi", "<cmd>PyworksSync<cr>", { desc = "Pyworks: Install missing packages" })
 		vim.keymap.set("n", "<leader>ps", "<cmd>PyworksStatus<cr>", { desc = "Pyworks: Show status" })
-	end
-
-	-- Validate user config before merging (warns on type mismatches)
-	validate_config(opts)
-
-	-- Merge user configuration with defaults
-	config = vim.tbl_deep_extend("force", default_config, opts or {})
-
-	-- Lists replace, never index-merge: tbl_deep_extend merges arrays
-	-- element-wise, so a user-supplied short list leaks the default tail.
-	if opts.notebooks and opts.notebooks.md_formatter then
-		config.notebooks.md_formatter = opts.notebooks.md_formatter
 	end
 
 	-- Configure core modules

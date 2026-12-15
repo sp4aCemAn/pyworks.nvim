@@ -58,7 +58,9 @@ local config = {
 
 -- Configure Python module
 function M.configure(opts)
+	vim.validate({ opts = { opts, "table", true } })
 	config = vim.tbl_deep_extend("force", config, opts or {})
+	utils.configure(opts)
 end
 
 -- Setup Python host for Neovim
@@ -66,14 +68,9 @@ end
 function M.setup_python_host(filepath)
 	local python_candidates = {}
 
-	if filepath then
-		local project_dir, venv_path = utils.get_project_paths(filepath)
-		table.insert(python_candidates, venv_path .. "/bin/python3")
-		table.insert(python_candidates, venv_path .. "/bin/python")
-	else
-		table.insert(python_candidates, vim.fn.getcwd() .. "/.venv/bin/python3")
-		table.insert(python_candidates, vim.fn.getcwd() .. "/.venv/bin/python")
-	end
+	local _, venv_path = utils.get_project_paths(filepath)
+	table.insert(python_candidates, venv_path .. "/bin/python3")
+	table.insert(python_candidates, venv_path .. "/bin/python")
 
 	table.insert(python_candidates, vim.fn.exepath("python3"))
 	table.insert(python_candidates, vim.fn.exepath("python"))
@@ -928,6 +925,11 @@ function M.list_python_packages()
 	else
 		notifications.notify_error("Failed to list packages")
 	end
+end
+
+-- Test hook: inspect merged module config (private, tests only)
+function M._get_config()
+	return config
 end
 
 return M
