@@ -97,6 +97,21 @@ describe("integration", function()
 	-- ALL MODULES LOAD WITHOUT ERROR
 	-- =========================================================================
 
+	describe("test environment isolation", function()
+		it("should keep stdpath and XDG dirs under the temp test home", function()
+			local xdg_data = vim.env.XDG_DATA_HOME
+			assert.is_truthy(xdg_data, "XDG_DATA_HOME should be set by minimal_init.lua")
+			assert.are.equal(xdg_data .. "/nvim", vim.fn.stdpath("data"))
+			assert.are.equal(1, vim.fn.isdirectory(vim.fn.stdpath("data")))
+			for _, var in ipairs({ "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME" }) do
+				local value = vim.env[var]
+				assert.is_truthy(value, var .. " should be set by minimal_init.lua")
+				assert.are.equal(1, vim.fn.isdirectory(value .. "/nvim"), var .. " nvim dir missing")
+			end
+			assert.are.equal(1, vim.fn.isdirectory(vim.env.TMPDIR), "TMPDIR should exist")
+		end)
+	end)
+
 	describe("module loading", function()
 		it("should load all core modules without error", function()
 			local modules = {
