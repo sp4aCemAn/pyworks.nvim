@@ -215,18 +215,27 @@ function M.toggle_cell_type()
 		return false
 	end
 	local line = vim.fn.getline(cell_start)
+	-- Classify through the canonical cell model: tags are recognized only
+	-- when anchored directly after the marker, so code titles containing
+	-- "[markdown]" are preserved verbatim.
+	local cell_type = require("pyworks.core.cell_model").classify_marker(line)
+	local marker = config.cell_marker
+	local rest = line:match("^" .. vim.pesc(marker) .. "%s*(.*)$") or ""
 	local new_line
-	if line:match("%[markdown%]") then
-		-- markdown -> code: strip the tag, keep any title text
-		new_line = (line:gsub("%s*%[markdown%]", "", 1))
+	if cell_type == "markdown" then
+		-- markdown -> code: strip only the leading anchored tag
+		local title = rest:match("^%[markdown%]%s*(.*)$") or rest
+		new_line = title ~= "" and (marker .. " " .. title) or marker
+	elseif cell_type == "raw" then
+		-- raw -> markdown: convert the leading [raw] tag, never duplicate it
+		local title = rest:match("^%[raw%]%s*(.*)$") or rest
+		new_line = title ~= "" and (marker .. " [markdown] " .. title) or (marker .. " [markdown]")
 	else
 		-- code -> markdown: insert the tag between marker and title
-		local marker_prefix = vim.pesc(config.cell_marker)
-		local rest = line:match("^" .. marker_prefix .. "%s*(.*)$") or ""
 		if rest ~= "" then
-			new_line = config.cell_marker .. " [markdown] " .. rest
+			new_line = marker .. " [markdown] " .. rest
 		else
-			new_line = config.cell_marker .. " [markdown]"
+			new_line = marker .. " [markdown]"
 		end
 	end
 	vim.api.nvim_buf_set_lines(0, cell_start - 1, cell_start, false, { new_line })

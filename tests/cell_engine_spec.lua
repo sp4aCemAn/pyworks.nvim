@@ -333,6 +333,72 @@ describe("cell_engine", function()
 			vim.api.nvim_buf_delete(bufnr, { force = true })
 		end)
 
+		it("toggle_cell_type preserves a code title containing [markdown]", function()
+			local bufnr = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_set_current_buf(bufnr)
+			vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
+				"# %% load [markdown] data",
+				"x = 1",
+			})
+			vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+			cell_engine.toggle_cell_type()
+			assert.equals("# %% [markdown] load [markdown] data", vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1])
+
+			cell_engine.toggle_cell_type()
+			assert.equals("# %% load [markdown] data", vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1])
+
+			vim.api.nvim_buf_delete(bufnr, { force = true })
+		end)
+
+		it("toggle_cell_type strips only the anchored markdown tag", function()
+			local bufnr = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_set_current_buf(bufnr)
+			vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
+				"# %% [markdown] keep [markdown] in title",
+				"# text",
+			})
+			vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+			cell_engine.toggle_cell_type()
+			assert.equals("# %% keep [markdown] in title", vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1])
+
+			vim.api.nvim_buf_delete(bufnr, { force = true })
+		end)
+
+		it("toggle_cell_type converts raw to markdown without duplicating the tag", function()
+			local bufnr = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_set_current_buf(bufnr)
+			vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
+				"# %% [raw] raw title",
+				"raw text",
+			})
+			vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+			cell_engine.toggle_cell_type()
+			assert.equals("# %% [markdown] raw title", vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1])
+
+			vim.api.nvim_buf_delete(bufnr, { force = true })
+		end)
+
+		it("toggle_cell_type preserves a custom marker", function()
+			cell_engine.configure({ cell_marker = "# COMMAND ----------" })
+			local bufnr = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_set_current_buf(bufnr)
+			vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
+				"# COMMAND ----------",
+				"x = 1",
+			})
+			vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+			cell_engine.toggle_cell_type()
+			assert.equals("# COMMAND ---------- [markdown]", vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1])
+			cell_engine.toggle_cell_type()
+			assert.equals("# COMMAND ----------", vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1])
+
+			vim.api.nvim_buf_delete(bufnr, { force = true })
+		end)
+
 		it("run_cell treats a blank-only cell as empty", function()
 			local bufnr = vim.api.nvim_create_buf(false, true)
 			vim.api.nvim_set_current_buf(bufnr)
