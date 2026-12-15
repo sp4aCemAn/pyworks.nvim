@@ -444,7 +444,10 @@ function M.filter_typosquats(packages)
 end
 
 -- Python standard library modules (defined at module level for performance)
--- Updated for Python 3.9+ (includes modules added in 3.9, 3.10, 3.11)
+-- Curated from the CPython Module Index for Python 3.8+ (3.8 through 3.13),
+-- including deprecated modules still present in supported versions and
+-- platform-specific modules. This is a completeness table, not a security
+-- allowlist: only real stdlib top-level names belong here.
 local python_stdlib = {
 	-- Core
 	os = true,
@@ -460,6 +463,8 @@ local python_stdlib = {
 	itertools = true,
 	functools = true,
 	operator = true,
+	heapq = true,
+	bisect = true,
 	-- File system
 	pathlib = true,
 	shutil = true,
@@ -469,6 +474,10 @@ local python_stdlib = {
 	fileinput = true,
 	stat = true,
 	filecmp = true,
+	genericpath = true,
+	posixpath = true,
+	ntpath = true,
+	linecache = true,
 	-- Concurrency
 	subprocess = true,
 	threading = true,
@@ -495,6 +504,12 @@ local python_stdlib = {
 	socketserver = true,
 	xmlrpc = true,
 	ipaddress = true,
+	wsgiref = true,
+	telnetlib = true, -- deprecated in 3.11, removed in 3.13
+	nntplib = true, -- deprecated in 3.11, removed in 3.13
+	smtpd = true, -- deprecated in 3.6, removed in 3.12
+	asynchat = true, -- deprecated in 3.6, removed in 3.12
+	asyncore = true, -- deprecated in 3.6, removed in 3.12
 	-- Data formats
 	csv = true,
 	tomllib = true, -- Python 3.11+ (TOML parsing)
@@ -509,6 +524,7 @@ local python_stdlib = {
 	difflib = true,
 	readline = true,
 	rlcompleter = true,
+	shlex = true,
 	-- Type system
 	typing = true,
 	types = true,
@@ -520,13 +536,16 @@ local python_stdlib = {
 	zoneinfo = true, -- Python 3.9+ (timezone support)
 	-- Object handling
 	copy = true,
+	copyreg = true,
 	pprint = true,
 	reprlib = true,
 	-- Persistence
 	pickle = true,
+	pickletools = true,
 	shelve = true,
 	dbm = true,
 	sqlite3 = true,
+	marshal = true,
 	-- Compression
 	zlib = true,
 	gzip = true,
@@ -538,16 +557,24 @@ local python_stdlib = {
 	hashlib = true,
 	hmac = true,
 	secrets = true,
+	-- Encodings & text
+	encodings = true,
+	stringprep = true,
+	binhex = true, -- removed in 3.13
+	uu = true, -- removed in 3.13
+	xdrlib = true, -- removed in 3.13
+	quopri = true,
 	-- Identifiers
 	uuid = true,
 	base64 = true,
 	binascii = true,
-	quopri = true,
 	-- CLI & config
 	argparse = true,
 	logging = true,
 	getopt = true,
 	getpass = true,
+	optparse = true,
+	cmd = true,
 	curses = true,
 	-- Introspection & debugging
 	inspect = true,
@@ -555,20 +582,25 @@ local python_stdlib = {
 	warnings = true,
 	contextlib = true,
 	dis = true,
-	linecache = true,
-	-- Testing
-	unittest = true,
-	doctest = true,
+	bdb = true,
 	pdb = true,
 	profile = true,
+	pstats = true,
 	timeit = true,
 	trace = true,
 	cProfile = true,
+	tracemalloc = true,
+	faulthandler = true,
+	-- Testing
+	unittest = true,
+	doctest = true,
 	-- Import system
 	importlib = true,
 	pkgutil = true,
 	runpy = true,
 	zipimport = true,
+	modulefinder = true,
+	pyclbr = true,
 	-- System
 	platform = true,
 	errno = true,
@@ -577,6 +609,7 @@ local python_stdlib = {
 	mmap = true,
 	signal = true,
 	sysconfig = true,
+	resource = true,
 	-- Internationalization
 	unicodedata = true,
 	locale = true,
@@ -593,10 +626,79 @@ local python_stdlib = {
 	gc = true,
 	atexit = true,
 	builtins = true,
-	faulthandler = true,
-	-- Special
+	-- Special / meta
 	["__future__"] = true,
+	["__main__"] = true,
 	["_thread"] = true,
+	-- Development tools
+	ast = true,
+	compileall = true,
+	py_compile = true,
+	keyword = true,
+	token = true,
+	tokenize = true,
+	symtable = true,
+	opcode = true,
+	tabnanny = true,
+	pyexpat = true,
+	pydoc = true,
+	pydoc_data = true,
+	idlelib = true,
+	venv = true,
+	ensurepip = true,
+	zipapp = true,
+	site = true,
+	this = true,
+	antigravity = true,
+	-- Misc utility / legacy modules
+	calendar = true,
+	wave = true,
+	mimetypes = true,
+	mailbox = true,
+	colorsys = true,
+	code = true,
+	codeop = true,
+	webbrowser = true,
+	-- GUI
+	tkinter = true,
+	turtle = true,
+	turtledemo = true,
+	-- POSIX / Unix platform modules
+	pty = true,
+	pwd = true,
+	grp = true,
+	fcntl = true,
+	termios = true,
+	tty = true,
+	syslog = true,
+	spwd = true, -- removed in 3.13
+	nis = true, -- deprecated, removed in 3.13
+	posix = true,
+	-- Windows platform modules
+	msvcrt = true,
+	winreg = true,
+	winsound = true,
+	msilib = true, -- removed in 3.13
+	-- Audiovisual
+	audioop = true, -- deprecated in 3.11, removed in 3.13
+	chunk = true, -- deprecated in 3.11, removed in 3.13
+	imghdr = true, -- deprecated in 3.11, removed in 3.13
+	sndhdr = true, -- deprecated in 3.11, removed in 3.13
+	sunau = true, -- deprecated in 3.11, removed in 3.13
+	ossaudiodev = true, -- deprecated, removed in 3.13
+	aifc = true, -- removed in 3.13
+	-- Legacy / deprecated stdlib modules still present on 3.8+
+	cgi = true, -- deprecated in 3.11, removed in 3.13
+	cgitb = true, -- deprecated in 3.11, removed in 3.13
+	crypt = true, -- deprecated in 3.11, removed in 3.13
+	distutils = true, -- deprecated in 3.10, removed in 3.12
+	imp = true, -- deprecated in 3.4, removed in 3.12
+	lib2to3 = true, -- deprecated in 3.9, removed in 3.13
+	mailcap = true, -- deprecated in 3.11, removed in 3.13
+	pipes = true, -- deprecated in 3.11, removed in 3.13
+	sre_compile = true, -- deprecated, removed in 3.13
+	sre_constants = true, -- deprecated, removed in 3.13
+	sre_parse = true, -- deprecated, removed in 3.13
 }
 
 -- Map import to package name

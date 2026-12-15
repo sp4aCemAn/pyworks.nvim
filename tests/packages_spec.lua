@@ -255,6 +255,95 @@ describe("packages", function()
 			assert.is_false(packages.is_stdlib("pandas", "python"))
 			assert.is_false(packages.is_stdlib("requests", "python"))
 		end)
+
+		it("recognizes the complete Python 3.8+ public stdlib set", function()
+			local added = {
+				"ast",
+				"venv",
+				"ensurepip",
+				"tokenize",
+				"keyword",
+				"zipapp",
+				"pydoc",
+				"site",
+				"wave",
+				"heapq",
+				"bisect",
+				"shlex",
+				"calendar",
+				"optparse",
+				"mimetypes",
+				"pty",
+				"pwd",
+				"grp",
+				"fcntl",
+				"resource",
+				"termios",
+				"tty",
+				"py_compile",
+				"compileall",
+				"tracemalloc",
+				"tkinter",
+				"wsgiref",
+				"copyreg",
+				"marshal",
+				"encodings",
+				"bdb",
+				"cmd",
+				"code",
+				"codeop",
+				"colorsys",
+				"genericpath",
+				"idlelib",
+				"mailbox",
+				"modulefinder",
+				"ntpath",
+				"opcode",
+				"pickletools",
+				"posixpath",
+				"pstats",
+				"pyclbr",
+				"pydoc_data",
+				"pyexpat",
+				"stringprep",
+				"symtable",
+				"syslog",
+				"tabnanny",
+				"this",
+				"token",
+				"turtle",
+				"turtledemo",
+				"webbrowser",
+				"antigravity",
+				"msvcrt",
+				"winreg",
+				"winsound",
+				"_thread",
+			}
+			for _, name in ipairs(added) do
+				assert.is_true(packages.is_stdlib(name, "python"), name .. " should be stdlib")
+			end
+		end)
+
+		it("does not mark third-party packages as stdlib", function()
+			local third_party = {
+				"numpy",
+				"pandas",
+				"requests",
+				"pydantic",
+				"pytest",
+				"yaml",
+				"sklearn",
+				"torch",
+				"typing_extensions",
+				"dotenv",
+				"httpx",
+				"pydantic_settings",
+			}
+			for _, name in ipairs(third_party) do
+				assert.is_false(packages.is_stdlib(name, "python"), name .. " must not be stdlib")
+			end
+		end)
 	end)
 
 	describe("is_custom_package", function()
