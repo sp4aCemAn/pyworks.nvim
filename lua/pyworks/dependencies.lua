@@ -50,6 +50,109 @@ local function detect_image_backend()
 	return "kitty", false, "Unknown terminal - image rendering may not work"
 end
 
+-- Module-local idempotency flag: once image.nvim setup succeeds here (or was
+-- already initialized elsewhere), never call image.setup a second time.
+local configured = false
+
+-- Configure image.nvim with the canonical pyworks settings.
+--
+-- Single owner for image.nvim setup (both init.configure_dependencies and
+-- ensure_dependencies route here). Idempotent: once setup succeeds a module
+-- flag prevents a second image.setup call (double setup errors in image.nvim).
+-- Defers to a user-provided lazy.nvim spec with config/opts; respects
+-- opts.skip_image.
+--
+-- @param opts table|nil { skip_image?: boolean, image_backend?: string }
+-- @return boolean ok
+-- @return string status human-readable message/reason
+-- @return table meta { did_setup = boolean, backend?: string, is_supported?: boolean|nil }
+function M.configure_image(opts)
+	vim.validate({ opts = { opts, "table", true } })
+	opts = opts or {}
+
+	if opts.skip_image then
+		return false, "skipped (skip_image)", { did_setup = false }
+	end
+	if configured then
+		return true, "already configured", { did_setup = false }
+	end
+
+	-- Defer to a user-provided lazy config: if the user wired image.nvim
+	-- through lazy.nvim with their own setup (`config` fn or `opts`), calling
+	-- ours here would pre-empt theirs (and a later double-setup errors out).
+	local lazy_ok, lazy = pcall(require, "lazy.core.config")
+	if lazy_ok and type(lazy) == "table" and type(lazy.plugins) == "table" then
+		for _, spec in pairs(lazy.plugins) do
+			if type(spec) == "table" then
+				local name = spec.name or (spec[1] ~= nil and tostring(spec[1]) or "")
+				if name == "image.nvim" or name:match("image%.nvim$") then
+					if spec.config ~= nil or spec.opts ~= nil then
+						return true, "deferred to lazy config", { did_setup = false }
+					end
+				end
+			end
+		end
+	end
+
+	local load_ok, img = pcall(require, "image")
+	if not load_ok or type(img) ~= "table" then
+		local reason = load_ok and "image.nvim module unavailable" or tostring(img)
+		return false, "image.nvim not loaded: " .. reason, { did_setup = false }
+	end
+	if img.state and img.state.backend then
+		configured = true
+		return true, "already initialized", { did_setup = false, backend = img.state.backend }
+	end
+	if type(img.setup) ~= "function" then
+		return false, "image.setup unavailable", { did_setup = false }
+	end
+
+	local backend, is_supported, detection_info
+	if opts.image_backend then
+		backend = opts.image_backend
+		is_supported = true
+		detection_info = "Configured backend"
+	else
+		backend, is_supported, detection_info = detect_image_backend()
+	end
+
+	local setup_ok, setup_err = pcall(img.setup, {
+		backend = backend,
+		integrations = {
+			markdown = {
+				enabled = true,
+				clear_in_insert_mode = false,
+				download_remote_images = true,
+				only_render_image_at_cursor = false,
+				filetypes = { "markdown", "vimwiki" },
+			},
+			html = { enabled = false },
+			css = { enabled = false },
+		},
+		max_width = 150,
+		max_height = 40,
+		max_height_window_percentage = math.huge,
+		max_width_window_percentage = math.huge,
+		window_overlap_clear_enabled = false,
+		window_overlap_clear_ft_ignore = { "cmp_menu", "cmp_docs", "" },
+		editor_only_render_when_focused = false,
+		tmux_show_only_in_active_window = false,
+	})
+	if not setup_ok then
+		local err_msg = setup_err and tostring(setup_err) or "unknown error"
+		return false, "setup failed: " .. err_msg, { did_setup = false, backend = backend }
+	end
+
+	configured = true
+	local status_msg
+	if opts.image_backend then
+		status_msg = string.format("Image.nvim: Configured (%s backend)", backend)
+	else
+		status_msg = string.format("Image.nvim: %s (%s backend)", detection_info, backend)
+	end
+	return true, status_msg, { did_setup = true, backend = backend, is_supported = is_supported }
+end
+
 -- Comprehensive dependency check and auto-fix
 function M.ensure_dependencies()
 	local issues = {}
@@ -116,7 +219,7 @@ function M.ensure_dependencies()
 					return false, "not installed"
 				end
 				local ok, img = pcall(require, "image")
-				if not ok then
+				if not ok or type(img) ~= "table" then
 					return false, "not configured"
 				end
 				-- Check if it's actually initialized
@@ -130,61 +233,18 @@ function M.ensure_dependencies()
 					table.insert(issues, "Image.nvim not installed")
 					return false
 				end
-
-				-- Defer to a user-provided lazy config: if the user wired
-				-- image.nvim through lazy.nvim with their own setup
-				-- (`config` fn or `opts`), calling ours here would pre-empt
-				-- theirs (and a later double-setup errors out).
-				local lazy_ok, lazy = pcall(require, "lazy.core.config")
-				if lazy_ok and lazy.plugins then
-					for _, spec in pairs(lazy.plugins) do
-						if spec and (spec.name == "image.nvim" or tostring(spec[1]):match("image%.nvim$")) then
-							if spec.config ~= nil or spec.opts ~= nil then
-								return true
-							end
-						end
-					end
+				local ok, status, meta = M.configure_image()
+				if not ok then
+					table.insert(issues, string.format("Image.nvim setup failed: %s", status))
+					return false
 				end
-
-				-- Try to configure if not already done
-				local ok, img = pcall(require, "image")
-				if ok and img.setup then
-					-- Use robust terminal detection
-					local backend, is_supported, detection_info = detect_image_backend()
-
-					local setup_ok, setup_err = pcall(img.setup, {
-						backend = backend,
-						integrations = {
-							markdown = {
-								enabled = true,
-								clear_in_insert_mode = false,
-								download_remote_images = true,
-								only_render_image_at_cursor = false,
-								filetypes = { "markdown", "vimwiki" },
-							},
-						},
-						max_width = nil,
-						max_height = nil,
-						max_width_window_percentage = nil,
-						max_height_window_percentage = 50,
-						window_overlap_clear_enabled = false,
-						window_overlap_clear_ft_ignore = { "cmp_menu", "cmp_docs", "" },
-					})
-
-					if setup_ok then
-						local status_msg = string.format("Image.nvim: %s (%s backend)", detection_info, backend)
-						table.insert(actions_taken, status_msg)
-
-						-- Warn if terminal support is uncertain
-						if not is_supported then
-							table.insert(
-								issues,
-								"Image rendering may not work in this terminal. Try Kitty, Ghostty, WezTerm, or iTerm2."
-							)
-						end
-					else
-						local err_msg = setup_err and tostring(setup_err) or "unknown error"
-						table.insert(issues, string.format("Image.nvim setup failed: %s", err_msg))
+				if meta and meta.did_setup then
+					table.insert(actions_taken, status)
+					if meta.is_supported == false then
+						table.insert(
+							issues,
+							"Image rendering may not work in this terminal. Try Kitty, Ghostty, WezTerm, or iTerm2."
+						)
 					end
 				end
 				return true
