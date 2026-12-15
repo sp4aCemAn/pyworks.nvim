@@ -631,10 +631,107 @@ function M.map_packages(pkg_list, language)
 	return mapped, applied_mappings
 end
 
+-- Blank Python string literals (single/double/triple-quoted, any prefix such as
+-- r/f/b/u since prefixes are ordinary code tokens before the quote) and
+-- comments, while preserving newlines and all other code. Runs in linear time
+-- before import normalization/matching so docstrings and string literals that
+-- merely contain "import x" / "from y import (...)" are never extracted.
+--
+-- Escapes are honored inside strings (including escaped triple quotes).
+-- Single-line strings honor backslash-newline continuations but terminate at
+-- an unescaped newline so malformed input cannot swallow the rest of the file.
+-- Comment text runs to the end of the line; quotes inside comments are ignored.
+--
+-- Known residual limitation: PEP 701 (Python 3.12+) permits reusing the same
+-- quote character in nested f-string expressions (e.g. f"{d["k"]}"). This
+-- lightweight scanner does not parse f-string expression nesting, so such a
+-- literal may close early and expose text inside it; valid imports after it
+-- are still matched, and no full parser dependency is introduced.
+local function sanitize_python_source(content)
+	local out = {}
+	local i = 1
+	local n = #content
+	local function blank(count)
+		out[#out + 1] = string.rep(" ", count)
+	end
+
+	while i <= n do
+		local c = content:sub(i, i)
+		if c == "#" then
+			-- Comment: blank until end of line, preserving the newline itself.
+			local j = i
+			while j <= n do
+				local ch = content:sub(j, j)
+				if ch == "\n" or ch == "\r" then
+					break
+				end
+				j = j + 1
+			end
+			blank(j - i)
+			i = j
+		elseif c == '"' or c == "'" then
+			local quote = c
+			local triple = content:sub(i, i + 2) == quote:rep(3)
+			local quote_len = triple and 3 or 1
+			blank(quote_len)
+			i = i + quote_len
+			while i <= n do
+				local ch = content:sub(i, i)
+				if ch == "\\" then
+					local nxt = content:sub(i + 1, i + 1)
+					if nxt == "" then
+						blank(1)
+						i = i + 1
+					elseif nxt == "\r" and content:sub(i + 2, i + 2) == "\n" then
+						-- Escaped CRLF continuation: keep line structure.
+						out[#out + 1] = " \r\n"
+						i = i + 3
+					elseif nxt == "\n" or nxt == "\r" then
+						-- Escaped newline continuation: keep line structure.
+						out[#out + 1] = " " .. nxt
+						i = i + 2
+					else
+						-- Escaped char (including escaped quote/backslash).
+						blank(2)
+						i = i + 2
+					end
+				elseif triple and content:sub(i, i + 2) == quote:rep(3) then
+					blank(3)
+					i = i + 3
+					break
+				elseif not triple and ch == quote then
+					blank(1)
+					i = i + 1
+					break
+				elseif ch == "\n" or ch == "\r" then
+					if triple then
+						out[#out + 1] = ch
+						i = i + 1
+					else
+						-- Unterminated single-line string: stop at newline.
+						break
+					end
+				else
+					blank(1)
+					i = i + 1
+				end
+			end
+		else
+			out[#out + 1] = c
+			i = i + 1
+		end
+	end
+
+	return table.concat(out)
+end
+
 -- Extract imports from Python file
 -- Handles single-line, multiline (parenthesized), and multiple comma-separated imports
 local function extract_python_imports(content)
 	local imports = {}
+
+	-- Hide string literals and comments before any import matching.
+	content = sanitize_python_source(content)
 
 	-- Helper to add import root package
 	local function add_import(pkg)
@@ -788,6 +885,15 @@ function M.scan_imports(filepath, language)
 		end
 		content = file:read("*all")
 		file:close()
+	end
+
+	-- Bound content read from buffers (notebook paths skip the stat check above).
+	if #content > MAX_FILE_SIZE_BYTES then
+		notifications.notify(
+			string.format("Skipping large file for import scan: %s (%.1f MB)", filepath, #content / 1024 / 1024),
+			vim.log.levels.DEBUG
+		)
+		return {}
 	end
 
 	-- Extract imports (Python only)

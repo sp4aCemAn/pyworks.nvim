@@ -122,6 +122,108 @@ describe("packages", function()
 
 			vim.fn.delete(temp_file)
 		end)
+
+		local function imports_from_lines(lines)
+			local temp_file = vim.fn.tempname() .. ".py"
+			vim.fn.writefile(lines, temp_file)
+			local imports = packages.scan_imports(temp_file, "python")
+			vim.fn.delete(temp_file)
+			return imports
+		end
+
+		it("ignores imports inside single- and double-quoted strings", function()
+			local imports = imports_from_lines({
+				'x = "import fake_single"',
+				"y = 'from fake_double import (alpha, beta)'",
+				"z = 'escaped \\' import fake_escaped_single \\''",
+				'w = "escaped \\" import fake_escaped_double \\""',
+				"import real_after_quotes",
+			})
+			assert.is_false(vim.tbl_contains(imports, "fake_single"))
+			assert.is_false(vim.tbl_contains(imports, "fake_double"))
+			assert.is_false(vim.tbl_contains(imports, "fake_escaped_single"))
+			assert.is_false(vim.tbl_contains(imports, "fake_escaped_double"))
+			assert.is_true(vim.tbl_contains(imports, "real_after_quotes"))
+		end)
+
+		it("ignores imports inside triple-quoted docstrings (both quote styles)", function()
+			local imports = imports_from_lines({
+				'"""Docstring:',
+				"import fake_triple_double",
+				"from fake_triple_from import (",
+				"    nope,",
+				")",
+				'"""',
+				"'''Another docstring:",
+				"import fake_triple_single",
+				"'''",
+				"import real_after_docstrings",
+			})
+			assert.is_false(vim.tbl_contains(imports, "fake_triple_double"))
+			assert.is_false(vim.tbl_contains(imports, "fake_triple_from"))
+			assert.is_false(vim.tbl_contains(imports, "fake_triple_single"))
+			assert.is_false(vim.tbl_contains(imports, "nope"))
+			assert.is_true(vim.tbl_contains(imports, "real_after_docstrings"))
+		end)
+
+		it("handles prefixed string literals (r/f/b/u) as strings", function()
+			local imports = imports_from_lines({
+				'r = r"import fake_raw"',
+				"f = f'import fake_fstring'",
+				'b = b"import fake_bytes"',
+				"u = u'''import fake_unicode'''",
+				'rf = rf"from fake_raw_f import thing"',
+				"import real_after_prefixes",
+			})
+			for _, fake in ipairs({
+				"fake_raw",
+				"fake_fstring",
+				"fake_bytes",
+				"fake_unicode",
+				"fake_raw_f",
+			}) do
+				assert.is_false(vim.tbl_contains(imports, fake), fake .. " must not be extracted")
+			end
+			assert.is_true(vim.tbl_contains(imports, "real_after_prefixes"))
+		end)
+
+		it("handles escaped triple quotes without closing the string or opening state", function()
+			local imports = imports_from_lines({
+				'"""doc with escaped \\""" triple import fake_after_escaped_triple"""',
+				"import real_after_escaped_triple",
+				's = "a quote \\" then import fake_after_escaped_quote"',
+				"import real_after_escaped_quote",
+			})
+			assert.is_false(vim.tbl_contains(imports, "fake_after_escaped_triple"))
+			assert.is_false(vim.tbl_contains(imports, "fake_after_escaped_quote"))
+			assert.is_true(vim.tbl_contains(imports, "real_after_escaped_triple"))
+			assert.is_true(vim.tbl_contains(imports, "real_after_escaped_quote"))
+		end)
+
+		it("ignores quotes inside comments and extracts imports after comments", function()
+			local imports = imports_from_lines({
+				'# don\'t import fake_comment_quote """',
+				'import real_after_comment  # "unterminated quote in comment',
+				"import real_after_inline_comment",
+			})
+			assert.is_false(vim.tbl_contains(imports, "fake_comment_quote"))
+			assert.is_false(vim.tbl_contains(imports, "don"))
+			assert.is_true(vim.tbl_contains(imports, "real_after_comment"))
+			assert.is_true(vim.tbl_contains(imports, "real_after_inline_comment"))
+		end)
+
+		it("honors backslash-newline continuations and bounds malformed strings at newline", function()
+			local imports = imports_from_lines({
+				'continued = "still string \\',
+				'import fake_continuation"',
+				"import real_after_continuation",
+				'unterminated = "broken',
+				"import real_after_unterminated",
+			})
+			assert.is_false(vim.tbl_contains(imports, "fake_continuation"))
+			assert.is_true(vim.tbl_contains(imports, "real_after_continuation"))
+			assert.is_true(vim.tbl_contains(imports, "real_after_unterminated"))
+		end)
 	end)
 
 	describe("map_import_to_package", function()
