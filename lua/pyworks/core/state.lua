@@ -12,7 +12,27 @@ M.KEYS = {
 	ENV = "env_",
 	INSTALLED = "installed_",
 	LAST_CHECK = "last_check_",
+	PERSISTENT = "persistent_",
 }
+
+-- Prefixes persisted to disk (single source of truth for the predicate)
+local PERSISTENT_PREFIXES = {
+	M.KEYS.PERSISTENT,
+	M.KEYS.INITIALIZED,
+}
+
+-- Centralized persistence-key predicate
+local function is_persistent_key(key)
+	if type(key) ~= "string" then
+		return false
+	end
+	for _, prefix in ipairs(PERSISTENT_PREFIXES) do
+		if key:sub(1, #prefix) == prefix then
+			return true
+		end
+	end
+	return false
+end
 
 -- In-memory state storage
 local state = {}
@@ -93,7 +113,7 @@ local function load_persistent_state()
 	-- installing_essentials_*) instead of merging arbitrary keys into state.
 	local sanitized = {}
 	for key, value in pairs(data) do
-		if type(key) == "string" and (key:match("^persistent_") or key:match("^initialized_")) then
+		if type(key) == "string" and is_persistent_key(key) then
 			sanitized[key] = value
 		end
 	end
@@ -107,11 +127,7 @@ local function save_persistent_state()
 	-- invalid entries individually instead of failing the whole snapshot.
 	local persistent = {}
 	for key, value in pairs(state) do
-		if
-			type(key) == "string"
-			and (key:match("^persistent_") or key:match("^initialized_"))
-			and is_json_serializable(value)
-		then
+		if type(key) == "string" and is_persistent_key(key) and is_json_serializable(value) then
 			persistent[key] = value
 		end
 	end
@@ -233,7 +249,7 @@ local function set_state(key, value)
 	state[key] = value
 
 	-- Schedule debounced save if it's a persistent key
-	if key:match("^persistent_") or key:match("^initialized_") then
+	if is_persistent_key(key) then
 		schedule_save()
 	end
 end
@@ -248,20 +264,20 @@ end
 function M.remove(key)
 	vim.validate({ key = { key, "string" } })
 	state[key] = nil
-	if key:match("^persistent_") or key:match("^initialized_") then
+	if is_persistent_key(key) then
 		schedule_save()
 	end
 end
 
 -- Track environment status
 function M.set_env_status(language, status)
-	set_state("env_" .. language, status)
-	set_state("env_" .. language .. "_time", os.time())
+	set_state(M.KEYS.ENV .. language, status)
+	set_state(M.KEYS.ENV .. language .. "_time", os.time())
 end
 
 -- Track package installation
 function M.mark_package_installed(language, package)
-	local key = "installed_" .. language
+	local key = M.KEYS.INSTALLED .. language
 	local installed = state[key]
 	if type(installed) ~= "table" then
 		installed = {}
@@ -272,11 +288,11 @@ end
 
 -- Track last check times
 function M.set_last_check(check_type, language)
-	set_state("last_check_" .. check_type .. "_" .. language, os.time())
+	set_state(M.KEYS.LAST_CHECK .. check_type .. "_" .. language, os.time())
 end
 
 function M.get_last_check(check_type, language)
-	local key = "last_check_" .. check_type .. "_" .. language
+	local key = M.KEYS.LAST_CHECK .. check_type .. "_" .. language
 	return state[key]
 end
 
@@ -303,6 +319,7 @@ function M.get_session_duration()
 end
 
 -- Test helpers (M._name convention)
+M._is_persistent_key = is_persistent_key
 M._is_json_serializable = is_json_serializable
 
 function M._get_state_file()
