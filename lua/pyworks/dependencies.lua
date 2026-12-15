@@ -50,6 +50,50 @@ local function detect_image_backend()
 	return "kitty", false, "Unknown terminal - image rendering may not work"
 end
 
+local function get_configured_venv_name()
+	local ok, pyworks = pcall(require, "pyworks")
+	if ok and type(pyworks) == "table" and type(pyworks.get_config) == "function" then
+		local cok, cfg = pcall(pyworks.get_config)
+		if
+			cok
+			and type(cfg) == "table"
+			and type(cfg.python) == "table"
+			and type(cfg.python.preferred_venv_name) == "string"
+			and cfg.python.preferred_venv_name ~= ""
+		then
+			return cfg.python.preferred_venv_name
+		end
+	end
+	return ".venv"
+end
+
+-- Resolve the venv path used for probes/display. cwd-scoped (matching
+-- :PyworksDiagnostics and the historical jupytext probe). get_project_paths
+-- is guarded: newer utils wires preferred_venv_name through configure(), but
+-- the fallback keeps ordering safe before that lands.
+local function resolve_venv_path()
+	local preferred = get_configured_venv_name()
+	local project_dir, venv_path
+	if type(utils.get_project_paths) == "function" then
+		local ok, dir, path = pcall(utils.get_project_paths)
+		if ok then
+			project_dir, venv_path = dir, path
+		end
+	end
+	project_dir = project_dir or vim.fn.getcwd()
+	if preferred ~= ".venv" and (type(venv_path) ~= "string" or venv_path == project_dir .. "/.venv") then
+		venv_path = project_dir .. "/" .. preferred
+	end
+	return venv_path or (project_dir .. "/" .. preferred)
+end
+
+local function jupytext_cli_available()
+	if vim.fn.executable("jupytext") == 1 then
+		return true
+	end
+	return vim.fn.executable(resolve_venv_path() .. "/bin/jupytext") == 1
+end
+
 -- Module-local idempotency flag: once image.nvim setup succeeds here (or was
 -- already initialized elsewhere), never call image.setup a second time.
 local configured = false
@@ -154,14 +198,18 @@ function M.configure_image(opts)
 end
 
 -- Comprehensive dependency check and auto-fix
-function M.ensure_dependencies()
+function M.ensure_dependencies(opts)
+	vim.validate({ opts = { opts, "table", true } })
+	opts = opts or {}
+
 	local issues = {}
 	local actions_taken = {}
 	local needs_restart = false
 
-	-- Define all required dependencies and their checks
-	local dependencies = {
-		{
+	-- Define all required dependencies and their checks (honoring skip_* flags)
+	local dependencies = {}
+	if not opts.skip_molten then
+		table.insert(dependencies, {
 			name = "molten-nvim",
 			check = function()
 				if not utils.is_plugin_installed("molten-nvim") then
@@ -189,30 +237,30 @@ function M.ensure_dependencies()
 				end
 				return true
 			end,
-		},
-		{
+		})
+	end
+	if not opts.skip_jupytext then
+		table.insert(dependencies, {
 			name = "jupytext CLI",
 			check = function()
-				-- Check if jupytext CLI is available
-				if vim.fn.executable("jupytext") == 1 then
-					return true
-				end
-				-- Check common venv locations
-				local venv_jupytext = vim.fn.getcwd() .. "/.venv/bin/jupytext"
-				if vim.fn.executable(venv_jupytext) == 1 then
+				if jupytext_cli_available() then
 					return true
 				end
 				return false, "CLI not found"
 			end,
 			fix = function()
-				-- jupytext CLI will be installed by pyworks' essential packages
-				if vim.fn.executable("jupytext") ~= 1 then
+				-- Advisory fix: jupytext CLI is an essential Python package
+				-- installed with the venv; nothing to do synchronously here.
+				-- Returning true documents "no blocking failure" (handled).
+				if not jupytext_cli_available() then
 					table.insert(actions_taken, "Jupytext CLI: Will auto-install with Python packages")
 				end
 				return true
 			end,
-		},
-		{
+		})
+	end
+	if not opts.skip_image then
+		table.insert(dependencies, {
 			name = "image.nvim",
 			check = function()
 				if not utils.is_plugin_installed("image.nvim") then
@@ -233,7 +281,7 @@ function M.ensure_dependencies()
 					table.insert(issues, "Image.nvim not installed")
 					return false
 				end
-				local ok, status, meta = M.configure_image()
+				local ok, status, meta = M.configure_image(opts)
 				if not ok then
 					table.insert(issues, string.format("Image.nvim setup failed: %s", status))
 					return false
@@ -249,17 +297,20 @@ function M.ensure_dependencies()
 				end
 				return true
 			end,
-		},
-	}
+		})
+	end
 
 	-- Check all dependencies
 	local all_ok = true
 	for _, dep in ipairs(dependencies) do
 		local ok, issue = dep.check()
 		if not ok then
-			all_ok = false
-			-- Try to fix automatically
-			dep.fix()
+			-- Only a fix that truthfully reports failure keeps all_ok false
+			-- (check-fail + fix-ok means the dependency is handled).
+			local fixed = dep.fix()
+			if not fixed then
+				all_ok = false
+			end
 		end
 	end
 
@@ -325,7 +376,7 @@ function M.check_health()
 	-- Check each plugin
 	local plugins = {
 		["molten-nvim"] = vim.fn.exists(":MoltenInit") == 2,
-		["jupytext CLI"] = vim.fn.executable("jupytext") == 1,
+		["jupytext CLI"] = jupytext_cli_available(),
 		["image.nvim"] = pcall(require, "image"),
 	}
 
@@ -347,13 +398,6 @@ function M.check_health()
 		end
 	end
 
-	-- Check jupytext CLI using safe executable check
-	if vim.fn.executable("jupytext") == 1 then
-		table.insert(health, "OK: Jupytext CLI: Available in PATH")
-	else
-		table.insert(health, "ERROR: Jupytext CLI: Not found in PATH")
-	end
-
 	return health
 end
 
@@ -364,16 +408,20 @@ function M.setup(opts)
 
 	-- Defer dependency check to ensure lazy.nvim is loaded
 	vim.defer_fn(function()
-		M.ensure_dependencies()
+		M.ensure_dependencies(opts)
 	end, 100)
 end
 
--- Manual command to check and fix dependencies
-function M.install_dependencies()
-	local all_ok = M.ensure_dependencies()
+-- Manual entry point to check and fix dependencies (user-invoked, kept as a
+-- Lua API; no Ex command is registered for it to preserve the command surface)
+function M.install_dependencies(opts)
+	vim.validate({ opts = { opts, "table", true } })
+	opts = opts or {}
+	local all_ok = M.ensure_dependencies(opts)
 	if all_ok then
 		vim.notify("Pyworks: All dependencies are properly configured!", vim.log.levels.INFO)
 	end
+	return all_ok
 end
 
 return M

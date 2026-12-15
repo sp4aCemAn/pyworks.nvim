@@ -197,5 +197,188 @@ describe("dependencies", function()
 			assert.is_truthy(status2:match("already configured"))
 			assert.equals(1, #setup_calls)
 		end)
+
+		it("configure_image then ensure_dependencies performs a single setup", function()
+			utils_stub.is_plugin_installed = function(name)
+				return name == "image.nvim"
+			end
+			-- Stub has no state.backend, so the ensure check always fails and
+			-- exercises the fix closure too.
+			assert.is_true(dependencies.configure_image({ image_backend = "kitty" }))
+			local ok = dependencies.ensure_dependencies({
+				skip_molten = true,
+				skip_jupytext = true,
+				image_backend = "kitty",
+			})
+			assert.is_true(ok)
+			assert.equals(1, #setup_calls)
+
+			-- Reverse call order is also single-setup.
+			fresh_dependencies()
+			setup_calls = {}
+			local ok2 = dependencies.ensure_dependencies({
+				skip_molten = true,
+				skip_jupytext = true,
+				image_backend = "kitty",
+			})
+			assert.is_true(ok2)
+			assert.is_true(dependencies.configure_image({ image_backend = "kitty" }))
+			assert.equals(1, #setup_calls)
+		end)
+	end)
+
+	describe("ensure_dependencies", function()
+		it("returns true when a failing check's fix succeeds", function()
+			utils_stub.is_plugin_installed = function(name)
+				return name == "image.nvim"
+			end
+			local ok = dependencies.ensure_dependencies({
+				skip_molten = true,
+				skip_jupytext = true,
+				image_backend = "kitty",
+			})
+			assert.is_true(ok)
+			assert.equals(1, #setup_calls)
+		end)
+
+		it("returns false when a failing check's fix fails", function()
+			utils_stub.is_plugin_installed = function(name)
+				return name == "image.nvim"
+			end
+			package.loaded["image"] = {
+				setup = function()
+					error("setup exploded")
+				end,
+			}
+			local ok = dependencies.ensure_dependencies({
+				skip_molten = true,
+				skip_jupytext = true,
+				image_backend = "kitty",
+			})
+			assert.is_false(ok)
+			assert.is_true(#notes > 0, "failed fix should notify the issue")
+			assert.is_truthy(notes[1]:match("setup exploded"))
+		end)
+
+		it("honors skip_molten, skip_jupytext, and skip_image", function()
+			utils_stub.is_plugin_installed = function()
+				return false
+			end
+			local ok = dependencies.ensure_dependencies({
+				skip_molten = true,
+				skip_jupytext = true,
+				skip_image = true,
+			})
+			assert.is_true(ok)
+			assert.equals(0, #setup_calls)
+			assert.same({}, notes)
+		end)
+
+		it("skip_image prevents image setup even when other checks run", function()
+			utils_stub.is_plugin_installed = function(name)
+				return name == "image.nvim"
+			end
+			local ok = dependencies.ensure_dependencies({
+				skip_molten = true,
+				skip_jupytext = true,
+				skip_image = true,
+			})
+			assert.is_true(ok)
+			assert.equals(0, #setup_calls)
+		end)
+
+		it("setup validates opts and forwards them to ensure_dependencies", function()
+			local received
+			local orig_ensure = dependencies.ensure_dependencies
+			dependencies.ensure_dependencies = function(o)
+				received = o
+				return true
+			end
+			vim.defer_fn = function(fn)
+				fn()
+				return 1
+			end
+			local ok = pcall(dependencies.setup, { skip_molten = true, image_backend = "kitty" })
+			dependencies.ensure_dependencies = orig_ensure
+			assert.is_true(ok)
+			assert.is_table(received)
+			assert.is_true(received.skip_molten)
+			assert.equals("kitty", received.image_backend)
+
+			assert.has_error(function()
+				dependencies.setup("not-a-table")
+			end)
+		end)
+	end)
+
+	describe("install_dependencies", function()
+		it("forwards validated opts to ensure_dependencies and returns its result", function()
+			local received
+			local orig_ensure = dependencies.ensure_dependencies
+			dependencies.ensure_dependencies = function(o)
+				received = o
+				return true
+			end
+			local ok = dependencies.install_dependencies({ skip_image = true, skip_molten = true })
+			dependencies.ensure_dependencies = orig_ensure
+			assert.is_true(ok)
+			assert.is_table(received)
+			assert.is_true(received.skip_image)
+			assert.is_true(received.skip_molten)
+			assert.is_truthy(notes[1]:match("All dependencies are properly configured"))
+		end)
+
+		it("returns true on check-ok/fix-true via real ensure_dependencies", function()
+			utils_stub.is_plugin_installed = function(name)
+				return name == "image.nvim"
+			end
+			local ok = dependencies.install_dependencies({
+				skip_molten = true,
+				skip_jupytext = true,
+				image_backend = "kitty",
+			})
+			assert.is_true(ok)
+			assert.equals(1, #setup_calls)
+		end)
+
+		it("returns false when ensure_dependencies reports a failed fix", function()
+			utils_stub.is_plugin_installed = function(name)
+				return name == "image.nvim"
+			end
+			package.loaded["image"] = {
+				setup = function()
+					error("nope")
+				end,
+			}
+			local ok = dependencies.install_dependencies({
+				skip_molten = true,
+				skip_jupytext = true,
+				image_backend = "kitty",
+			})
+			assert.is_false(ok)
+			for _, note in ipairs(notes) do
+				assert.is_nil(note:match("All dependencies are properly configured"))
+			end
+		end)
+
+		it("rejects non-table opts", function()
+			assert.has_error(function()
+				dependencies.install_dependencies("not-a-table")
+			end)
+		end)
+	end)
+
+	describe("check_health", function()
+		it("reports jupytext CLI only once (no duplicated PATH probe)", function()
+			package.loaded["image"] = {}
+			local entries = dependencies.check_health()
+			local jupytext_entries = 0
+			for _, line in ipairs(entries) do
+				if line:match("jupytext CLI") then
+					jupytext_entries = jupytext_entries + 1
+				end
+			end
+			assert.equals(1, jupytext_entries)
+		end)
 	end)
 end)
