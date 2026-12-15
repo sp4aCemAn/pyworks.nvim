@@ -655,6 +655,176 @@ describe("keymaps", function()
 			)
 			assert.same({ { 2, 2 } }, vim.g._test_run_all_eval)
 		end)
+
+		-- F2 regressions: the run-all BASE case used to park the cursor with
+		-- no revalidation after the (unbounded) final completion wait — a
+		-- buffer switch mid-wait hijacked the foreign cursor, and a stale or
+		-- out-of-range marker line threw "Invalid cursor line" from
+		-- ui.enter_cell inside the deferred callback.
+		local function get_run_all_callback()
+			keymaps.setup_buffer_keymaps()
+			for _, map in ipairs(vim.api.nvim_buf_get_keymap(test_bufnr, "n")) do
+				if map.lhs and map.lhs:match("jR$") then
+					return map.callback
+				end
+			end
+		end
+
+		local function start_run_all(lines)
+			notes = {}
+			vim.api.nvim_buf_set_lines(test_bufnr, 0, -1, false, lines)
+			vim.b[test_bufnr].molten_initialized = true
+			vim.api.nvim_win_set_cursor(0, { 1, 0 })
+			local ns = vim.api.nvim_create_namespace("molten-extmarks")
+			vim.api.nvim_buf_clear_namespace(test_bufnr, ns, 0, -1)
+			vim.g._test_run_all_eval = {}
+			vim.g._test_run_all_queue = {}
+			local callback = get_run_all_callback()
+			assert.is_function(callback)
+			callback()
+			-- Wait until every cell has dispatched AND its Out[N] extmark has
+			-- been stamped (the stub emits on the CURRENT buffer via timer),
+			-- so the switch below lands inside the final wait window exactly.
+			assert.is_true(
+				vim.wait(4000, function()
+					return #vim.g._test_run_all_eval == math.floor(#lines / 2) and #vim.g._test_run_all_queue == 0
+				end, 10),
+				"all cells should have dispatched and emitted Out before the switch"
+			)
+			return callback
+		end
+
+		local pending_spy_restore
+
+		local function install_enter_cell_spy()
+			local ui_mod = require("pyworks.ui")
+			local orig = ui_mod.enter_cell
+			local spy = { calls = {}, errors = {} }
+			ui_mod.enter_cell = function(marker_line, opts)
+				table.insert(spy.calls, { buf = vim.api.nvim_get_current_buf(), line = marker_line })
+				local ok, err = pcall(orig, marker_line, opts)
+				if not ok then
+					table.insert(spy.errors, tostring(err))
+				end
+			end
+			pending_spy_restore = function()
+				ui_mod.enter_cell = orig
+				pending_spy_restore = nil
+			end
+			return spy
+		end
+
+		after_each(function()
+			if pending_spy_restore then
+				pending_spy_restore()
+			end
+		end)
+
+		it("base case does not move the cursor of a foreign buffer switched to during the final wait", function()
+			local spy = install_enter_cell_spy()
+			start_run_all({ "# %%", "a = 1" })
+			local foreign = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_buf_set_lines(foreign, 0, -1, false, { "1", "2", "3", "4", "5", "6", "7", "8", "9", "10" })
+			vim.api.nvim_set_current_buf(foreign)
+			vim.api.nvim_win_set_cursor(0, { 1, 0 })
+
+			assert.is_true(
+				vim.wait(4000, function()
+					for _, note in ipairs(notes) do
+						if note:match("All cells executed") then
+							return true
+						end
+					end
+					return false
+				end, 25),
+				"run-all must finish"
+			)
+			local parked_in_foreign = false
+			for _, call in ipairs(spy.calls) do
+				if call.buf == foreign then
+					parked_in_foreign = true
+				end
+			end
+			assert.is_false(parked_in_foreign, "base case must not park in a foreign buffer")
+			assert.same({ 1, 0 }, vim.api.nvim_win_get_cursor(0), "foreign buffer cursor must not be hijacked")
+			vim.api.nvim_buf_delete(foreign, { force = true })
+		end)
+
+		it("base case does not error when the stale marker line is out of range in the foreign buffer", function()
+			local spy = install_enter_cell_spy()
+			start_run_all({ "# %%", "a = 1", "# %%", "b = 2" })
+			local foreign = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_buf_set_lines(foreign, 0, -1, false, { "only line" })
+			vim.api.nvim_set_current_buf(foreign)
+			vim.api.nvim_win_set_cursor(0, { 1, 0 })
+
+			assert.is_true(
+				vim.wait(4000, function()
+					for _, note in ipairs(notes) do
+						if note:match("All cells executed") then
+							return true
+						end
+					end
+					return false
+				end, 25),
+				"run-all must finish"
+			)
+			assert.same({}, spy.errors, "park must not throw from a stale/out-of-range marker line")
+			vim.api.nvim_buf_delete(foreign, { force = true })
+		end)
+
+		it("base case skips the park when the same buffer was shortened during the final wait", function()
+			local spy = install_enter_cell_spy()
+			start_run_all({ "# %%", "a = 1", "# %%", "b = 2" })
+			-- Notebook stays current but loses the last cell (marker line 3
+			-- is now out of range for the base-case park).
+			vim.api.nvim_buf_set_lines(test_bufnr, 2, 4, false, {})
+
+			assert.is_true(
+				vim.wait(4000, function()
+					for _, note in ipairs(notes) do
+						if note:match("All cells executed") then
+							return true
+						end
+					end
+					return false
+				end, 25),
+				"run-all must finish"
+			)
+			assert.same({}, spy.errors, "park must not throw after a mid-wait shortening of the same buffer")
+		end)
+
+		it("in-progress flag is released after a completed run (re-run works)", function()
+			local callback = start_run_all({ "# %%", "a = 1" })
+			assert.is_true(
+				vim.wait(4000, function()
+					for _, note in ipairs(notes) do
+						if note:match("All cells executed") then
+							return true
+						end
+					end
+					return false
+				end, 25),
+				"first run must finish"
+			)
+			notes = {}
+			callback()
+			assert.is_true(
+				vim.wait(4000, function()
+					for _, note in ipairs(notes) do
+						if note:match("All cells executed") then
+							return true
+						end
+					end
+					return false
+				end, 25),
+				"second run must finish"
+			)
+			for _, note in ipairs(notes) do
+				assert.is_nil(note:match("already in progress"), "stale flag blocked the re-run: " .. note)
+			end
+			assert.are.equal(2, #vim.g._test_run_all_eval)
+		end)
 	end)
 
 	describe("event suppression", function()

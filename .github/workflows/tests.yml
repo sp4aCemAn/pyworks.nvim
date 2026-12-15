@@ -89,7 +89,7 @@ jobs:
 
       - name: Check formatting
         run: |
-          stylua --check lua/ tests/ plugin/
+          stylua --check lua/ tests/ plugin/ lint/
 
       - name: Install Selene
         run: |
@@ -102,4 +102,20 @@ jobs:
 
       - name: Lint with Selene
         run: |
-          selene lua/
+          selene lua/ lint/
+
+      - name: Run pyworks linter (advisory)
+        # Custom AST linter (lint/). Advisory: reports findings without failing
+        # the build until the tree is clean, then promote by removing
+        # continue-on-error and adding --gate. See docs/internals/linter.md.
+        continue-on-error: true
+        run: |
+          ./run_lint.sh
+
+      - name: Upload linter report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report
+          path: docs/notes/lint.txt
+          if-no-files-found: ignore

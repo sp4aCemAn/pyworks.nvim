@@ -16,13 +16,16 @@ and cell execution through Molten + image.nvim. Requires **Neovim >= 0.10**
 ./run_tests.sh                 # all plenary specs in tests/
 ./run_tests.sh -f utils_spec.lua   # single spec (needs the .lua suffix)
 ./run_tests.sh -v              # verbose
-stylua --check lua/ tests/     # format check (CI enforces)
-stylua lua/ tests/             # format
-selene lua/                    # lint (CI enforces)
+./run_lint.sh                  # custom AST linter (lint/), advisory; writes docs/notes/lint.txt
+./run_lint.sh --gate           # same, but non-zero on any finding (promote once tree is clean)
+stylua --check lua/ tests/ plugin/ lint/  # format check (CI enforces)
+stylua lua/ tests/ plugin/ lint/       # format
+selene lua/ lint/              # lint (CI enforces)
 ```
 
 CI (`.github/workflows/tests.yml`): test job on ubuntu+macOS × nvim
-stable+nightly, plus a lint job (stylua + selene). Keep all four green.
+stable+nightly, plus a lint job (stylua + selene + the custom linter run in
+advisory mode). Keep all four green; see `docs/internals/linter.md`.
 
 ## Code style (enforced)
 
@@ -160,7 +163,23 @@ pattern if you touch either module.
 
 ## Known open bugs — flag, don't silently "fix"
 
-**None currently open.** The five 2026-11-14 review bugs were fixed in the
+**Open findings live in the eval ledger** — see
+`docs/internals/evals/2026-12-08-code-eval.md` (2026-12-08 full-code
+eval; **1 HIGH / 18 MED / 17 LOW open** on the `lspcleanup` ledger after
+F2 was fixed 2026-12-08 — see the resolved list below). Headlines:
+`commands/create.lua` performs an unguarded notebook `:edit`/`:edit!`
+(bypasses `core/recursion_guard`; already fixed on `linux-fixes` and in
+the reconciled tree, but still listed open in the `lspcleanup` ledger);
+jupytext's BufWriteCmd persists to the stale path after `:saveas`. Fixed
+from that ledger (own commit + tests, row struck):
+
+- ~~`keymaps.lua` run-all base case skipped current-buffer revalidation~~ →
+  the post-last-cell park now revalidates buffer identity + the live cell
+  model and skips a stale park (F2, 2026-12-08); `ui.enter_cell` also
+  clamps its line to the live buffer so neither the navigation nor the
+  `append` path can misbehave on a stale marker (F2, defense-in-depth).
+
+The five 2026-11-14 review bugs were fixed in the
 v0.4.0 remediation sweep (each with its own tests):
 
 1. ~~Version drift~~ → all surfaces now 0.4.0 (pyproject/init/README/doc,
@@ -185,6 +204,10 @@ entry here again — with tests — instead of drive-by edits.
 
 - Specs live in `tests/*_spec.lua` (plenary/busted style: `describe`/`it`,
   `assert.*`). Harness: `tests/minimal_init.lua`, `./run_tests.sh`.
+- Custom AST linter lives in `lint/` (dev tool, NOT shipped in `lua/pyworks`).
+  Run `./run_lint.sh`; golden tests are `tests/lint_spec.lua`. Add a rule by
+  dropping a file in `lint/rules/`, registering it in `lint/rules/init.lua`,
+  and adding fixtures to the spec. See `docs/internals/linter.md`.
 - `tests/integration_spec.lua` resets globals between tests — follow the
   existing `package.loaded[...] = nil` reset block pattern when adding to
   it, and update its `expected_commands` list when adding any user command.

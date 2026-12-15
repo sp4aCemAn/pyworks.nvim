@@ -1,0 +1,7 @@
+# Linter baseline: accepted findings, one "file:rule_id" per line.
+# These are triaged and intentionally tolerated; remove an entry to enforce it.
+# Comment lines start with '#'.
+
+# The default cell-marker text legitimately lives in these config definitions.
+lua/pyworks/core/cell_engine.lua:no-hardcoded-cell-marker
+lua/pyworks/init.lua:no-hardcoded-cell-marker

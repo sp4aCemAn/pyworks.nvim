@@ -5,7 +5,7 @@
 > sections BEFORE ending any session that changed something meaningful.
 > Keep it lean — prune stale entries, date everything, link don't inline.
 
-Last updated: 2026-11-28
+Last updated: 2026-12-08
 
 ## What this project is
 
@@ -15,7 +15,57 @@ jupytext CLI, cell execution through Molten + image.nvim. POSIX-only,
 Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
 `lua/pyworks/init.lua` (setup/commands). Full module map: `AGENTS.md`.
 
-## Current state (2026-11-28)
+## Current state (2026-12-08)
+
+- **2026-12-08 — eval F2 FIXED (HIGH) on `lspcleanup`**: 4 slices, each
+  its own commit (`1787618..5beaa62`, local-only on top of pushed
+  `origin/lspcleanup@528d16c`) — (1) run-all base case now revalidates
+  buffer identity + live cell model before the post-last-cell park (a
+  switch/stale-edit during the final wait skips the park instead of
+  hijacking the foreign cursor or throwing "Invalid cursor line"); (2) 3
+  red→green regressions in keymaps_spec (spy on `ui.enter_cell` — headless
+  message capture has no API here); (3) `ui.enter_cell` clamps
+  `marker_line` to the live buffer BEFORE use — the key subtlety:
+  `vim.fn.append(lnum)` maps `lnum > line_count` to the CURRENT line (gN),
+  so the old code could drop the append blank line at the cursor; trailing
+  next_line clamp is defense-in-depth (2 new ui_spec tests, incl. an
+  intermediate-version red proving the marker_line clamp is required);
+  (4) docs/ledger. Remaining on `lspcleanup` alone: 1 HIGH (F1 create.lua
+  unguarded `:edit`) / 18 MED / 17 LOW — F1 is already fixed on
+  `linux-fixes` (guard + create_spec coverage) and on the reconciled branch.
+- **2026-12-08 — full-code eval COMPLETED (no code changed)**: graded
+  report + findings ledger at
+  `docs/internals/evals/2026-12-08-code-eval.md`. Verdict ≈7.3/10,
+  architecture 7/10 (consistent with the 2026-11-14 B). 37 findings
+  open — 2 HIGH (`commands/create.lua` unguarded notebook `:edit`
+  bypassing recursion_guard; `keymaps.lua` run-all base case missing
+  buffer revalidation), 18 MED, 17 LOW. Triage queue = the ledger.
+- **v0.4.0 full-review remediation sweep COMPLETE** on branch `lspcleanup`
+  (commits `f592b02..eb44800`, stacked on the F1-F6 work; pushed as
+  `origin/lspcleanup@528d16c`).
+  17 slices: atomic .ipynb save; reload safety (`!`-forced); run-all guard +
+  per-iteration revalidation; installed-packages cache fix (pattern
+  invalidation + per-project keys); dead-code deletion (check_compatibility,
+  wrap, PERSISTENT_JUPYTEXT, dead gates); package-name validation on every
+  exec path (+ pip option guard); typosquat lexicographic tie-break;
+  uv-aware jupytext install; md_view window lifecycle + no fold churn;
+  cell-model memoization (818ms→30ms fold pass); kernels + packages chain
+  fully async (UI never blocks on probes); stderr surfacing + bounded
+  `:wait()` everywhere; `packages.sync_scope` config (Colab-style
+  per-project missing packages); `<leader>jm` format key (jfm alias);
+  support-module polish; commands into `setup()`; version 0.4.0 + upstream
+  dep refs; docs refreshed.
+- Gates: container `unit` ALL green (~380 tests), `scenarios` 17/17,
+  `e2e` 7/9 — the 2 red steps remain the KNOWN-UPSTREAM Molten bug
+  (thread #2). stylua clean; selene left to CI on `lspcleanup` (0/0
+  locally on `linux-fixes`, below).
+- Two NEW gotchas added to AGENTS.md from this sweep: LuaJIT `(...)?`
+  pattern quirk; locals-must-precede-callers (the latter was CAUGHT BY THE
+  E2E SMOKE as a real nil-call on the file-open path — keep that run honest).
+- Everything about running/testing: `test/README.md` +
+  `test/ENVIRONMENT_PLAN.md` (design, findings, security posture).
+
+### 2026-11-28 — branch `linux-fixes` (pushed as `origin/linux-fixes@070ad08`)
 
 - **Repo cleanup pass (2026-11-28, branch `linux-fixes`)** on top of the
   remediation work. ~45 commits in P0–P4 slices, each fix+test, full suite
@@ -40,11 +90,12 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
   the active branch + format-checks `plugin/`, XDG-isolated `minimal_init` +
   honest hermeticity canary. New regression tests throughout (state_spec,
   create_spec validate_filename, keymaps schema, etc.).
+
 - **Deferred (open threads below)**: version-label drift (0.4.0 vs ~30 "v0.4.1"
   comments) awaits a release decision; detector current-buffer contamination on
   path-driven flows; integration_spec de-dup vs dedicated specs; python.lua
-  async install/venv chain coverage; PR `linux-fixes → main` (push gated on the
-  user).
+  async install/venv chain coverage; PR `linux-fixes → main` (branch pushed to
+  `origin/linux-fixes`; PR not opened pending the user).
 
 ## Prior state (2026-11-22)
 
@@ -216,6 +267,13 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
    flows still read `vim.bo`/current buffer (should thread `bufnr`); integration
    spec duplicates 4 dedicated specs; python.lua async install chain lacks
    coverage.
+8. **Triage eval findings ledger** (2026-12-08,
+   `docs/internals/evals/2026-12-08-code-eval.md`): ~~2 HIGH~~ → 1 HIGH
+   (F1 create.lua) / 18 MED / 17 LOW open (F2 fixed 2026-12-08; F1 fixed on
+   `linux-fixes` — the ledger on `lspcleanup` still lists F1 open).
+   Doctrine: each fix gets its own commit + tests, an AGENTS.md "Known
+   open bugs" history entry, and its ledger row struck — no drive-by
+   fixes.
 
 ## Where things live
 

@@ -53,6 +53,7 @@ Point an agent here to answer "how does this plugin work" without reading
 5. [notebooks.md](notebooks.md) — .ipynb round-trip + the recursion problem
 6. [execution.md](execution.md) — kernels, Molten, cell run-all polling
 7. [infrastructure.md](infrastructure.md) — cache/state/notifications semantics
+8. [linter.md](linter.md) — the `lint/` dev-tool: AST rules, baseline, CI (not a runtime module)
 
 ## Module → responsibility (file counts from `lua/pyworks/`)
 
@@ -77,6 +78,16 @@ Point an agent here to answer "how does this plugin work" without reading
 | `dependencies.lua` | lazy.nvim dep checks, image backend | startup |
 | `commands/create.lua` | PyworksNewPython{,Notebook} | notebooks |
 | `health.lua` / `diagnostics.lua` | :checkhealth / :PyworksDiagnostics | infrastructure |
+
+## Evaluations
+
+Periodic graded reviews (per-file 1-10 across maintainability /
+security / cleanliness / complexity-control, plus an architecture
+0-10 score) are archived under [evals/](evals/). Each report's
+findings ledger is the triage queue for follow-up sessions.
+Latest: [2026-12-08 code eval](evals/2026-12-08-code-eval.md) —
+overall ≈7.3/10, architecture 7/10, 36 findings open (1 HIGH; F2 fixed
+2026-12-08).
 
 ## House rules these docs follow
 

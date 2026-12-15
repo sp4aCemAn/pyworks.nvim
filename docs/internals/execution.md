@@ -79,11 +79,19 @@ content range) → `wait_for_cell_completion` polls every 150ms up to 30s,
 detecting completion by **scraping Molten's virtual text for
 `Out[N]: ✓ Done`** (`extract_completed_output_num`) — the highest
 completed `Out[N]` must strictly increase (`get_highest_completed_output`).
+The BASE case (post-last-cell cursor park) now applies the SAME
+buffer-identity + live-cell-model revalidation before `ui.enter_cell`, and
+skips the park (still notifying success) if the buffer was switched away or
+the cell layout drifted mid-wait (F2, 2026-12-08). `ui.enter_cell` also
+clamps its line argument to the live buffer, so the `append=true` path can
+no longer hit `vim.fn.append`'s gN rule (`lnum > line_count` → appends after
+the CURRENT line) and drop the blank line at the cursor.
 Pre-F3 this navigated with cursor-relative searches (`"bnW"` without `c`):
 cursor on a marker found the PREVIOUS marker, double-executing adjacent
 cells — the model ranges made that class impossible (regression tests:
 keymaps_spec "run-all via cell model", incl. the in-progress guard and
-mid-run-edit abort). Cursor moves run under `with_suppressed_events`.
+mid-run-edit abort; base-case switch/stale regressions; ui_spec enter_cell
+clamps). Cursor moves run under `with_suppressed_events`.
 
 Namespace lookup (`get_molten_namespace`) must match
 **`"molten-extmarks"` exactly** — the block comment near the top of
