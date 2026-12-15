@@ -266,34 +266,12 @@ function M.configure_dependencies(opts)
 		jupytext_module.configure_notebook_handler()
 	end
 
-	-- Configure image.nvim with optimal settings
-	if not opts.skip_image then
-		local ok, image = pcall(require, "image")
-		if ok then
-			local backend = opts.image_backend or "kitty" -- Default to kitty
-			image.setup({
-				backend = backend,
-				integrations = {
-					markdown = {
-						enabled = true,
-						clear_in_insert_mode = false,
-						download_remote_images = true,
-						only_render_image_at_cursor = false,
-						filetypes = { "markdown", "vimwiki" },
-					},
-					html = { enabled = false },
-					css = { enabled = false },
-				},
-				max_width = 150,
-				max_height = 40,
-				max_height_window_percentage = math.huge,
-				max_width_window_percentage = math.huge,
-				window_overlap_clear_enabled = false,
-				window_overlap_clear_ft_ignore = { "cmp_menu", "cmp_docs", "" },
-				editor_only_render_when_focused = false,
-				tmux_show_only_in_active_window = false,
-			})
-		end
+	-- Configure image.nvim through dependencies (single owner for image setup:
+	-- idempotent and respects skip_image, lazy.nvim user config, and the
+	-- backend override). Guarded while the helper is being added in parallel.
+	local deps_ok, deps = pcall(require, "pyworks.dependencies")
+	if deps_ok and type(deps.configure_image) == "function" then
+		deps.configure_image(opts)
 	end
 end
 
