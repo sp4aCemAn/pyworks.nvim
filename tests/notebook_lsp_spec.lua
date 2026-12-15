@@ -65,6 +65,61 @@ describe("notebook lsp", function()
 			assert.are_not.same(wrapped, vim.lsp.handlers[handler_key])
 		end)
 
+		it("should restore the exact original handler identity", function()
+			local original = vim.lsp.handlers[handler_key]
+			assert.is_true(notebook_lsp.install())
+			local wrapped = vim.lsp.handlers[handler_key]
+			assert.are_not.equal(original, wrapped)
+
+			assert.is_true(notebook_lsp.uninstall())
+			assert.is_true(vim.lsp.handlers[handler_key] == original, "must restore exact original handler identity")
+		end)
+
+		it("should preserve a later wrapper installed over ours", function()
+			assert.is_true(notebook_lsp.install())
+			local ours = vim.lsp.handlers[handler_key]
+			local later_calls = 0
+			local later = function(err, result, ctx)
+				later_calls = later_calls + 1
+				return ours(err, result, ctx)
+			end
+			vim.lsp.handlers[handler_key] = later
+
+			assert.is_true(notebook_lsp.uninstall())
+			assert.is_true(vim.lsp.handlers[handler_key] == later, "later wrapper must be left untouched")
+		end)
+
+		it("should pass diagnostics through unfiltered after uninstall", function()
+			assert.is_true(notebook_lsp.install())
+			local wrapper = vim.lsp.handlers[handler_key]
+			assert.is_true(notebook_lsp.uninstall())
+
+			local bufnr = make_notebook_buf(true)
+			local result = { uri = "file:///nb", diagnostics = { diag(1), diag(4) } }
+			-- A left-behind wrapper (e.g. still referenced by a later wrapper
+			-- or a client) must forward unfiltered payloads after uninstall.
+			wrapper(nil, result, { bufnr = bufnr })
+			assert.equals(2, #captured.result.diagnostics)
+			assert.is_true(captured.result == result, "no-drop passthrough should forward original table")
+
+			vim.api.nvim_buf_delete(bufnr, { force = true })
+		end)
+
+		it("should leave a plain replacement handler untouched", function()
+			assert.is_true(notebook_lsp.install())
+			local replacement_calls = 0
+			local replacement = function()
+				replacement_calls = replacement_calls + 1
+			end
+			vim.lsp.handlers[handler_key] = replacement
+
+			assert.is_true(notebook_lsp.uninstall())
+			assert.is_true(vim.lsp.handlers[handler_key] == replacement)
+			vim.lsp.handlers[handler_key](nil, { uri = "file:///x", diagnostics = {} }, {})
+			assert.equals(1, replacement_calls)
+			assert.is_nil(captured, "original sentinel handler must not be called")
+		end)
+
 		it("should not wrap when mode is attach", function()
 			local pyworks = require("pyworks")
 			pyworks.setup({ notebooks = { lsp = "attach" } })
