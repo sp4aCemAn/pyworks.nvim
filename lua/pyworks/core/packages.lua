@@ -444,7 +444,10 @@ function M.filter_typosquats(packages)
 end
 
 -- Python standard library modules (defined at module level for performance)
--- Updated for Python 3.9+ (includes modules added in 3.9, 3.10, 3.11)
+-- Curated from the CPython Module Index for Python 3.8+ (3.8 through 3.13),
+-- including deprecated modules still present in supported versions and
+-- platform-specific modules. This is a completeness table, not a security
+-- allowlist: only real stdlib top-level names belong here.
 local python_stdlib = {
 	-- Core
 	os = true,
@@ -460,6 +463,8 @@ local python_stdlib = {
 	itertools = true,
 	functools = true,
 	operator = true,
+	heapq = true,
+	bisect = true,
 	-- File system
 	pathlib = true,
 	shutil = true,
@@ -469,6 +474,10 @@ local python_stdlib = {
 	fileinput = true,
 	stat = true,
 	filecmp = true,
+	genericpath = true,
+	posixpath = true,
+	ntpath = true,
+	linecache = true,
 	-- Concurrency
 	subprocess = true,
 	threading = true,
@@ -495,6 +504,12 @@ local python_stdlib = {
 	socketserver = true,
 	xmlrpc = true,
 	ipaddress = true,
+	wsgiref = true,
+	telnetlib = true, -- deprecated in 3.11, removed in 3.13
+	nntplib = true, -- deprecated in 3.11, removed in 3.13
+	smtpd = true, -- deprecated in 3.6, removed in 3.12
+	asynchat = true, -- deprecated in 3.6, removed in 3.12
+	asyncore = true, -- deprecated in 3.6, removed in 3.12
 	-- Data formats
 	csv = true,
 	tomllib = true, -- Python 3.11+ (TOML parsing)
@@ -509,6 +524,7 @@ local python_stdlib = {
 	difflib = true,
 	readline = true,
 	rlcompleter = true,
+	shlex = true,
 	-- Type system
 	typing = true,
 	types = true,
@@ -520,13 +536,16 @@ local python_stdlib = {
 	zoneinfo = true, -- Python 3.9+ (timezone support)
 	-- Object handling
 	copy = true,
+	copyreg = true,
 	pprint = true,
 	reprlib = true,
 	-- Persistence
 	pickle = true,
+	pickletools = true,
 	shelve = true,
 	dbm = true,
 	sqlite3 = true,
+	marshal = true,
 	-- Compression
 	zlib = true,
 	gzip = true,
@@ -538,16 +557,24 @@ local python_stdlib = {
 	hashlib = true,
 	hmac = true,
 	secrets = true,
+	-- Encodings & text
+	encodings = true,
+	stringprep = true,
+	binhex = true, -- removed in 3.13
+	uu = true, -- removed in 3.13
+	xdrlib = true, -- removed in 3.13
+	quopri = true,
 	-- Identifiers
 	uuid = true,
 	base64 = true,
 	binascii = true,
-	quopri = true,
 	-- CLI & config
 	argparse = true,
 	logging = true,
 	getopt = true,
 	getpass = true,
+	optparse = true,
+	cmd = true,
 	curses = true,
 	-- Introspection & debugging
 	inspect = true,
@@ -555,20 +582,25 @@ local python_stdlib = {
 	warnings = true,
 	contextlib = true,
 	dis = true,
-	linecache = true,
-	-- Testing
-	unittest = true,
-	doctest = true,
+	bdb = true,
 	pdb = true,
 	profile = true,
+	pstats = true,
 	timeit = true,
 	trace = true,
 	cProfile = true,
+	tracemalloc = true,
+	faulthandler = true,
+	-- Testing
+	unittest = true,
+	doctest = true,
 	-- Import system
 	importlib = true,
 	pkgutil = true,
 	runpy = true,
 	zipimport = true,
+	modulefinder = true,
+	pyclbr = true,
 	-- System
 	platform = true,
 	errno = true,
@@ -577,6 +609,7 @@ local python_stdlib = {
 	mmap = true,
 	signal = true,
 	sysconfig = true,
+	resource = true,
 	-- Internationalization
 	unicodedata = true,
 	locale = true,
@@ -593,10 +626,79 @@ local python_stdlib = {
 	gc = true,
 	atexit = true,
 	builtins = true,
-	faulthandler = true,
-	-- Special
+	-- Special / meta
 	["__future__"] = true,
+	["__main__"] = true,
 	["_thread"] = true,
+	-- Development tools
+	ast = true,
+	compileall = true,
+	py_compile = true,
+	keyword = true,
+	token = true,
+	tokenize = true,
+	symtable = true,
+	opcode = true,
+	tabnanny = true,
+	pyexpat = true,
+	pydoc = true,
+	pydoc_data = true,
+	idlelib = true,
+	venv = true,
+	ensurepip = true,
+	zipapp = true,
+	site = true,
+	this = true,
+	antigravity = true,
+	-- Misc utility / legacy modules
+	calendar = true,
+	wave = true,
+	mimetypes = true,
+	mailbox = true,
+	colorsys = true,
+	code = true,
+	codeop = true,
+	webbrowser = true,
+	-- GUI
+	tkinter = true,
+	turtle = true,
+	turtledemo = true,
+	-- POSIX / Unix platform modules
+	pty = true,
+	pwd = true,
+	grp = true,
+	fcntl = true,
+	termios = true,
+	tty = true,
+	syslog = true,
+	spwd = true, -- removed in 3.13
+	nis = true, -- deprecated, removed in 3.13
+	posix = true,
+	-- Windows platform modules
+	msvcrt = true,
+	winreg = true,
+	winsound = true,
+	msilib = true, -- removed in 3.13
+	-- Audiovisual
+	audioop = true, -- deprecated in 3.11, removed in 3.13
+	chunk = true, -- deprecated in 3.11, removed in 3.13
+	imghdr = true, -- deprecated in 3.11, removed in 3.13
+	sndhdr = true, -- deprecated in 3.11, removed in 3.13
+	sunau = true, -- deprecated in 3.11, removed in 3.13
+	ossaudiodev = true, -- deprecated, removed in 3.13
+	aifc = true, -- removed in 3.13
+	-- Legacy / deprecated stdlib modules still present on 3.8+
+	cgi = true, -- deprecated in 3.11, removed in 3.13
+	cgitb = true, -- deprecated in 3.11, removed in 3.13
+	crypt = true, -- deprecated in 3.11, removed in 3.13
+	distutils = true, -- deprecated in 3.10, removed in 3.12
+	imp = true, -- deprecated in 3.4, removed in 3.12
+	lib2to3 = true, -- deprecated in 3.9, removed in 3.13
+	mailcap = true, -- deprecated in 3.11, removed in 3.13
+	pipes = true, -- deprecated in 3.11, removed in 3.13
+	sre_compile = true, -- deprecated, removed in 3.13
+	sre_constants = true, -- deprecated, removed in 3.13
+	sre_parse = true, -- deprecated, removed in 3.13
 }
 
 -- Map import to package name
@@ -631,10 +733,107 @@ function M.map_packages(pkg_list, language)
 	return mapped, applied_mappings
 end
 
+-- Blank Python string literals (single/double/triple-quoted, any prefix such as
+-- r/f/b/u since prefixes are ordinary code tokens before the quote) and
+-- comments, while preserving newlines and all other code. Runs in linear time
+-- before import normalization/matching so docstrings and string literals that
+-- merely contain "import x" / "from y import (...)" are never extracted.
+--
+-- Escapes are honored inside strings (including escaped triple quotes).
+-- Single-line strings honor backslash-newline continuations but terminate at
+-- an unescaped newline so malformed input cannot swallow the rest of the file.
+-- Comment text runs to the end of the line; quotes inside comments are ignored.
+--
+-- Known residual limitation: PEP 701 (Python 3.12+) permits reusing the same
+-- quote character in nested f-string expressions (e.g. f"{d["k"]}"). This
+-- lightweight scanner does not parse f-string expression nesting, so such a
+-- literal may close early and expose text inside it; valid imports after it
+-- are still matched, and no full parser dependency is introduced.
+local function sanitize_python_source(content)
+	local out = {}
+	local i = 1
+	local n = #content
+	local function blank(count)
+		out[#out + 1] = string.rep(" ", count)
+	end
+
+	while i <= n do
+		local c = content:sub(i, i)
+		if c == "#" then
+			-- Comment: blank until end of line, preserving the newline itself.
+			local j = i
+			while j <= n do
+				local ch = content:sub(j, j)
+				if ch == "\n" or ch == "\r" then
+					break
+				end
+				j = j + 1
+			end
+			blank(j - i)
+			i = j
+		elseif c == '"' or c == "'" then
+			local quote = c
+			local triple = content:sub(i, i + 2) == quote:rep(3)
+			local quote_len = triple and 3 or 1
+			blank(quote_len)
+			i = i + quote_len
+			while i <= n do
+				local ch = content:sub(i, i)
+				if ch == "\\" then
+					local nxt = content:sub(i + 1, i + 1)
+					if nxt == "" then
+						blank(1)
+						i = i + 1
+					elseif nxt == "\r" and content:sub(i + 2, i + 2) == "\n" then
+						-- Escaped CRLF continuation: keep line structure.
+						out[#out + 1] = " \r\n"
+						i = i + 3
+					elseif nxt == "\n" or nxt == "\r" then
+						-- Escaped newline continuation: keep line structure.
+						out[#out + 1] = " " .. nxt
+						i = i + 2
+					else
+						-- Escaped char (including escaped quote/backslash).
+						blank(2)
+						i = i + 2
+					end
+				elseif triple and content:sub(i, i + 2) == quote:rep(3) then
+					blank(3)
+					i = i + 3
+					break
+				elseif not triple and ch == quote then
+					blank(1)
+					i = i + 1
+					break
+				elseif ch == "\n" or ch == "\r" then
+					if triple then
+						out[#out + 1] = ch
+						i = i + 1
+					else
+						-- Unterminated single-line string: stop at newline.
+						break
+					end
+				else
+					blank(1)
+					i = i + 1
+				end
+			end
+		else
+			out[#out + 1] = c
+			i = i + 1
+		end
+	end
+
+	return table.concat(out)
+end
+
 -- Extract imports from Python file
 -- Handles single-line, multiline (parenthesized), and multiple comma-separated imports
 local function extract_python_imports(content)
 	local imports = {}
+
+	-- Hide string literals and comments before any import matching.
+	content = sanitize_python_source(content)
 
 	-- Helper to add import root package
 	local function add_import(pkg)
@@ -722,7 +921,9 @@ local function extract_python_imports(content)
 		end
 	end
 
-	return vim.tbl_keys(imports)
+	local names = vim.tbl_keys(imports)
+	table.sort(names)
+	return names
 end
 
 -- Scan file for imports
@@ -790,6 +991,15 @@ function M.scan_imports(filepath, language)
 		file:close()
 	end
 
+	-- Bound content read from buffers (notebook paths skip the stat check above).
+	if #content > MAX_FILE_SIZE_BYTES then
+		notifications.notify(
+			string.format("Skipping large file for import scan: %s (%.1f MB)", filepath, #content / 1024 / 1024),
+			vim.log.levels.DEBUG
+		)
+		return {}
+	end
+
 	-- Extract imports (Python only)
 	local imports = {}
 	if language == "python" then
@@ -832,10 +1042,11 @@ end
 function M.detect_missing_packages(filepath, language, callback)
 	local imports = M.scan_imports(filepath, language)
 	M.get_installed_packages(language, filepath, function(installed)
-		-- Convert installed list to a set for faster lookup
+		-- Convert installed list to a set for faster lookup, using PEP 503
+		-- normalization so "some_pkg" matches "some-pkg"/"Some.Pkg".
 		local installed_set = {}
 		for _, pkg in ipairs(installed) do
-			installed_set[pkg:lower()] = true
+			installed_set[normalize_package_name(pkg)] = true
 		end
 
 		local missing = {}
@@ -845,13 +1056,14 @@ function M.detect_missing_packages(filepath, language, callback)
 				-- Map import name to package name
 				local package_name = M.map_import_to_package(import_name, language)
 
-				-- Check if installed
-				if not installed_set[package_name:lower()] then
+				-- Check if installed (normalized on both sides)
+				if not installed_set[normalize_package_name(package_name)] then
 					table.insert(missing, package_name)
 				end
 			end
 		end
 
+		table.sort(missing)
 		callback(missing)
 	end)
 end
