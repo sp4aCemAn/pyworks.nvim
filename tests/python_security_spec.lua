@@ -39,7 +39,7 @@ describe("python command security", function()
 			local result = python.install_packages({
 				"--index-url",
 				"http://evil/simple",
-				"extra-index-url",
+				"--extra-index-url",
 			}, dir)
 			assert.is_false(result)
 			assert.equals(0, vim.fn.isdirectory(dir .. "/.venv"))
