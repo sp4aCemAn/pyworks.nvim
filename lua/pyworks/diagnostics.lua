@@ -3,6 +3,42 @@ local M = {}
 
 local utils = require("pyworks.utils")
 
+local function get_configured_venv_name()
+	local ok, pyworks = pcall(require, "pyworks")
+	if ok and type(pyworks) == "table" and type(pyworks.get_config) == "function" then
+		local cok, cfg = pcall(pyworks.get_config)
+		if
+			cok
+			and type(cfg) == "table"
+			and type(cfg.python) == "table"
+			and type(cfg.python.preferred_venv_name) == "string"
+			and cfg.python.preferred_venv_name ~= ""
+		then
+			return cfg.python.preferred_venv_name
+		end
+	end
+	return ".venv"
+end
+
+-- Resolve the venv path to report/check. cwd-scoped (get_project_paths with
+-- no filepath uses getcwd()), preferring the configured preferred_venv_name
+-- while staying safe if utils.configure/get_project_paths has not wired it yet.
+local function resolve_venv_path()
+	local preferred = get_configured_venv_name()
+	local project_dir, venv_path
+	if type(utils.get_project_paths) == "function" then
+		local ok, dir, path = pcall(utils.get_project_paths)
+		if ok then
+			project_dir, venv_path = dir, path
+		end
+	end
+	project_dir = project_dir or vim.fn.getcwd()
+	if preferred ~= ".venv" and (type(venv_path) ~= "string" or venv_path == project_dir .. "/.venv") then
+		venv_path = project_dir .. "/" .. preferred
+	end
+	return venv_path or (project_dir .. "/" .. preferred)
+end
+
 -- Check plugin dependencies
 local function check_plugin_dependencies()
 	local results = {}
@@ -22,9 +58,10 @@ local function check_plugin_dependencies()
 	if vim.fn.executable("jupytext") == 1 then
 		table.insert(results, "  jupytext CLI: OK (in PATH)")
 	else
-		local venv_jupytext = vim.fn.getcwd() .. "/.venv/bin/jupytext"
+		local venv_path = resolve_venv_path()
+		local venv_jupytext = venv_path .. "/bin/jupytext"
 		if vim.fn.executable(venv_jupytext) == 1 then
-			table.insert(results, "  jupytext CLI: OK (in .venv)")
+			table.insert(results, "  jupytext CLI: OK (in " .. venv_path .. ")")
 		else
 			table.insert(results, "  jupytext CLI: NOT FOUND (run :PyworksSetup)")
 		end
@@ -64,13 +101,6 @@ local function check_python_dependencies()
 		end
 	end
 
-	-- Check jupytext CLI using safe executable check
-	if vim.fn.executable("jupytext") == 1 then
-		table.insert(results, "  jupytext CLI: OK (in PATH)")
-	else
-		table.insert(results, "  jupytext CLI: NOT IN PATH")
-	end
-
 	return results
 end
 
@@ -87,12 +117,12 @@ function M.run_diagnostics()
 
 	-- Virtual Environment
 	table.insert(report, "Virtual Environment:")
-	local venv_path = ".venv"
+	local venv_path = resolve_venv_path()
 	local has_venv = vim.fn.isdirectory(venv_path) == 1
-	table.insert(report, "  .venv: " .. (has_venv and "EXISTS" or "NOT FOUND"))
+	table.insert(report, "  " .. venv_path .. ": " .. (has_venv and "EXISTS" or "NOT FOUND"))
 
 	if has_venv then
-		local python_paths = { ".venv/bin/python", ".venv/bin/python3" }
+		local python_paths = { venv_path .. "/bin/python", venv_path .. "/bin/python3" }
 		for _, path in ipairs(python_paths) do
 			local exists = vim.fn.executable(path) == 1
 			if exists then
@@ -100,10 +130,8 @@ function M.run_diagnostics()
 				break
 			end
 		end
-		table.insert(
-			report,
-			"  .venv/bin/pip: " .. (vim.fn.executable(".venv/bin/pip") == 1 and "FOUND" or "NOT FOUND")
-		)
+		local pip_path = venv_path .. "/bin/pip"
+		table.insert(report, "  " .. pip_path .. ": " .. (vim.fn.executable(pip_path) == 1 and "FOUND" or "NOT FOUND"))
 	end
 
 	-- System Python
@@ -171,16 +199,40 @@ function M.run_diagnostics()
 		)
 	end
 
-	-- Display in new buffer
-	vim.cmd("new")
-	local buf = vim.api.nvim_get_current_buf()
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, report)
-	vim.bo[buf].buftype = "nofile"
-	vim.bo[buf].bufhidden = "wipe"
-	vim.api.nvim_buf_set_name(buf, "Pyworks Diagnostics")
-	vim.bo[buf].modifiable = false
+	-- Display in new buffer. Name is cwd-scoped (matching historical behavior);
+	-- each run gets a unique suffix so a second :PyworksDiagnostics while the
+	-- first report buffer is still open does not trigger E95.
+	local function next_diagnostics_name()
+		local base = "Pyworks Diagnostics"
+		local name = base
+		local n = 2
+		while vim.fn.bufexists(name) == 1 do
+			name = base .. " " .. n
+			n = n + 1
+		end
+		return name
+	end
+
+	local buf
+	local ok, err = pcall(function()
+		vim.cmd("new")
+		buf = vim.api.nvim_get_current_buf()
+		vim.api.nvim_buf_set_lines(buf, 0, -1, false, report)
+		vim.bo[buf].buftype = "nofile"
+		vim.bo[buf].bufhidden = "wipe"
+		vim.api.nvim_buf_set_name(buf, next_diagnostics_name())
+		vim.bo[buf].modifiable = false
+	end)
+	if not ok then
+		if buf and vim.api.nvim_buf_is_valid(buf) then
+			pcall(vim.api.nvim_buf_delete, buf, { force = true })
+		end
+		vim.notify("Failed to open diagnostics buffer: " .. tostring(err), vim.log.levels.ERROR)
+		return false
+	end
 
 	vim.notify("Diagnostics complete - see buffer for details", vim.log.levels.INFO)
+	return true
 end
 
 return M

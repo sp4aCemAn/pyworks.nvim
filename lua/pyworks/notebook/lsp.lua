@@ -16,6 +16,11 @@ local M = {}
 
 local original_handler = nil
 local installed = false
+-- Active-state gate: after uninstall(), any wrapper left behind (e.g. a
+-- later plugin wrapped over our handler and we could not restore the global)
+-- forwards diagnostics unfiltered to its captured original handler.
+local active = false
+local installed_wrapper = nil
 
 -- Notebook buffers are identified by the buffer variable set in
 -- read_notebook (jupytext.lua); the buffer name is a fallback for
@@ -115,7 +120,7 @@ local function make_wrapper(original)
 		return existing
 	end
 	local wrapper = function(err, result, ctx, config)
-		if get_mode() ~= "silence" or type(result) ~= "table" then
+		if not active or get_mode() ~= "silence" or type(result) ~= "table" then
 			return original(err, result, ctx, config)
 		end
 		local bufnr = resolve_bufnr(ctx, result)
@@ -158,7 +163,9 @@ function M.install()
 		return false
 	end
 	vim.lsp.handlers[PUBLISH] = wrapper
+	installed_wrapper = wrapper
 	installed = true
+	active = true
 
 	-- Clients snapshot vim.lsp.handlers at start time; anything already
 	-- running (e.g. pylsp attached to a .py file before this notebook-only
@@ -186,25 +193,37 @@ function M.attach_client(client)
 	end
 	client.handlers[PUBLISH] = wrapper
 	wrapped_clients[client] = original
+	active = true
 	return true
 end
 
 function M.uninstall()
-	if not installed then
-		return false
-	end
+	-- Deactivate first: any wrapper still reachable after this point (a later
+	-- wrapper chained over ours) must pass diagnostics through unfiltered.
+	active = false
+	local was_installed = installed
 	-- Unwrap per-client handler tables first (only where ours is still
 	-- installed — a restarted client's fresh table is left alone)
 	for client, original in pairs(wrapped_clients) do
-		if client.handlers and client.handlers[PUBLISH] == original_to_wrapper[original] then
+		local wrapper = original_to_wrapper[original]
+		if client.handlers and wrapper and client.handlers[PUBLISH] == wrapper then
 			client.handlers[PUBLISH] = original
 		end
 		wrapped_clients[client] = nil
 	end
-	vim.lsp.handlers["textDocument/publishDiagnostics"] = original_handler
-	original_handler = nil
-	installed = false
-	return true
+	if was_installed then
+		-- Only restore the global handler if it is still OUR wrapper. If
+		-- another plugin wrapped over it afterwards, leave that later wrapper
+		-- in place (it will pass through via active=false above).
+		if installed_wrapper and vim.lsp.handlers[PUBLISH] == installed_wrapper then
+			vim.lsp.handlers[PUBLISH] = original_handler
+		end
+		installed_wrapper = nil
+		original_handler = nil
+		installed = false
+		return true
+	end
+	return false
 end
 
 -- Public wrapper so plugin/ and tests share one notebook-detection rule.
