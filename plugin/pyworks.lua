@@ -15,6 +15,11 @@ end
 -- Create autocmd group for pyworks
 local augroup = vim.api.nvim_create_augroup("Pyworks", { clear = true })
 
+-- Bounded retry configuration for notebook handling when the recursion
+-- guard reports a reload in progress (never abandon the notebook silently).
+local NOTEBOOK_RETRY_INTERVAL_MS = 500
+local NOTEBOOK_MAX_RETRY_ATTEMPTS = 5
+
 -- Set up autocmds for file detection
 vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile" }, {
 	group = augroup,
@@ -73,23 +78,20 @@ vim.api.nvim_create_autocmd("FileType", {
 		-- always resolves (fallback = file dir / cwd), so the old gate was
 		-- dead code. Zero-config doctrine: every Python file IS a project.
 
-		-- Skip all keymaps if user requested
-		if skip_keymaps then
-			-- Still set up UI enhancements (cell numbering) even when keymaps are skipped
-			local ui = require("pyworks.ui")
-			ui.setup_buffer({ show_cell_numbers = true, enable_cell_folding = false })
-			return
-		end
-
-		-- Package installation is handled by the single global ft-gated
-		-- <leader>pi -> :PyworksSync map (setup()); a buffer-local duplicate
-		-- shadowed it with divergent behavior.
 		local filepath = vim.api.nvim_buf_get_name(ev.buf)
 
-		-- Set up cell execution keymaps for Molten
-		local keymaps = require("pyworks.keymaps")
-		keymaps.setup_buffer_keymaps()
-		keymaps.setup_molten_keymaps()
+		-- skip_keymaps must skip ONLY keymaps: UI setup and notebook
+		-- handling/notices still need to run.
+		if not skip_keymaps then
+			-- Package installation is handled by the single global ft-gated
+			-- <leader>pi -> :PyworksSync map (setup()); a buffer-local duplicate
+			-- shadowed it with divergent behavior.
+
+			-- Set up cell execution keymaps for Molten
+			local keymaps = require("pyworks.keymaps")
+			keymaps.setup_buffer_keymaps()
+			keymaps.setup_molten_keymaps()
+		end
 
 		-- Set up UI enhancements (cell numbering and highlighting)
 		local ui = require("pyworks.ui")
@@ -184,7 +186,7 @@ local function reload_notebook_buffer(filepath, opts)
 	local release = guard.begin_reload(bufnr)
 
 	-- Wrap in pcall to ensure we always release the guard
-	local success, result = pcall(function()
+	local success, reload_ok, err = pcall(function()
 		-- Deinitialize Molten first to clean up stale extmarks
 		-- This prevents IndexError when Molten tries to access invalid extmark positions
 		if vim.fn.exists(":MoltenDeinit") == 2 then
@@ -199,30 +201,42 @@ local function reload_notebook_buffer(filepath, opts)
 		jupytext.configure_notebook_handler()
 
 		-- Use :edit to open fresh from disk - this triggers BufReadCmd
-		local ok = pcall(vim.cmd, (opts.force and "edit! " or "edit ") .. vim.fn.fnameescape(filepath))
+		local edit_ok, edit_err = pcall(vim.cmd, (opts.force and "edit! " or "edit ") .. vim.fn.fnameescape(filepath))
+		if not edit_ok then
+			return false, "Failed to reload notebook: " .. tostring(edit_err)
+		end
 
-		if ok then
-			-- Verify conversion worked (buffer should NOT start with '{')
-			local first_line = vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] or ""
-			if first_line:match("^%s*{") then
-				-- Still JSON, try configuring and reloading once more
-				jupytext.configure_notebook_handler()
-				pcall(vim.cmd, "edit!")
+		-- Verify conversion worked (buffer should NOT start with '{')
+		local first_line = vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] or ""
+		if first_line:match("^%s*{") then
+			-- Still JSON, try configuring and reloading once more
+			jupytext.configure_notebook_handler()
+			local retry_ok, retry_err = pcall(vim.cmd, "edit!")
+			if not retry_ok then
+				return false, "Failed to reload notebook: " .. tostring(retry_err)
+			end
+			local retry_line = vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] or ""
+			if retry_line:match("^%s*{") then
+				return false, "Notebook still showing as JSON after reload (jupytext conversion failed)"
 			end
 		end
 
-		return ok
+		return true, nil
 	end)
 
 	-- Always release the guard, even if reload failed
 	release()
 
 	if not success then
-		vim.notify("[pyworks] Reload error: " .. tostring(result), vim.log.levels.ERROR)
+		vim.notify("[pyworks] Reload error: " .. tostring(reload_ok), vim.log.levels.ERROR)
+		return false
+	end
+	if not reload_ok then
+		vim.notify("[pyworks] " .. tostring(err), vim.log.levels.ERROR)
 		return false
 	end
 
-	return result
+	return true
 end
 
 -- Manual command to reload current notebook (useful after session restore)
@@ -275,12 +289,23 @@ vim.api.nvim_create_autocmd("SessionLoadPost", {
 		end
 
 		-- Then defer the buffer reloading
-		vim.defer_fn(function()
-			-- Check if a reload is already in progress (from another source)
+		local function run_session_reload(attempt)
+			-- Retry (bounded) when a reload is in progress instead of
+			-- abandoning notebook conversion on session restore.
 			if guard.is_reloading() then
-				if vim.g.pyworks_debug then
-					vim.notify("[pyworks] SessionLoadPost skipped: reload in progress", vim.log.levels.DEBUG)
+				if attempt >= NOTEBOOK_MAX_RETRY_ATTEMPTS then
+					if vim.g.pyworks_debug then
+						vim.notify("[pyworks] SessionLoadPost skipped: reload in progress", vim.log.levels.DEBUG)
+					end
+					vim.notify(
+						"[pyworks] Notebook reload still busy after session restore; run :PyworksReloadNotebook to retry conversion",
+						vim.log.levels.WARN
+					)
+					return
 				end
+				vim.defer_fn(function()
+					run_session_reload(attempt + 1)
+				end, NOTEBOOK_RETRY_INTERVAL_MS)
 				return
 			end
 
@@ -303,17 +328,41 @@ vim.api.nvim_create_autocmd("SessionLoadPost", {
 				end
 			end
 
+			if #notebooks_to_reload == 0 then
+				return
+			end
+
+			-- Preserve the user's original buffer/window across reloads so
+			-- the session doesn't end up focused on the last notebook.
+			local origin_win = vim.api.nvim_get_current_win()
+			local origin_buf = vim.api.nvim_get_current_buf()
+
+			local function restore_origin()
+				if vim.api.nvim_win_is_valid(origin_win) then
+					if vim.api.nvim_buf_is_valid(origin_buf) and vim.api.nvim_win_get_buf(origin_win) ~= origin_buf then
+						pcall(vim.api.nvim_win_set_buf, origin_win, origin_buf)
+					end
+					pcall(vim.api.nvim_set_current_win, origin_win)
+				elseif vim.api.nvim_buf_is_valid(origin_buf) then
+					local win = vim.api.nvim_get_current_win()
+					if vim.api.nvim_win_is_valid(win) then
+						pcall(vim.api.nvim_win_set_buf, win, origin_buf)
+					end
+				end
+			end
+
 			-- Process notebooks sequentially to avoid overwhelming Molten
 			-- Each reload waits for the previous one to complete via debounce
 			local function reload_next(index)
 				if index > #notebooks_to_reload then
+					restore_origin()
 					return
 				end
 
 				local notebook = notebooks_to_reload[index]
 				if vim.api.nvim_buf_is_valid(notebook.bufnr) then
-					vim.api.nvim_set_current_buf(notebook.bufnr)
-					reload_notebook_buffer(notebook.filepath, { bufnr = notebook.bufnr })
+					pcall(vim.api.nvim_set_current_buf, notebook.bufnr)
+					pcall(reload_notebook_buffer, notebook.filepath, { bufnr = notebook.bufnr })
 				end
 
 				-- Schedule next reload after debounce period
@@ -322,9 +371,11 @@ vim.api.nvim_create_autocmd("SessionLoadPost", {
 				end, 600) -- Slightly longer than debounce to ensure sequential processing
 			end
 
-			if #notebooks_to_reload > 0 then
-				reload_next(1)
-			end
+			reload_next(1)
+		end
+
+		vim.defer_fn(function()
+			run_session_reload(0)
 		end, 500) -- Longer delay to ensure session is fully loaded
 	end,
 	desc = "Pyworks: Re-process notebooks after session restore",
@@ -374,38 +425,52 @@ vim.api.nvim_create_autocmd("BufWinEnter", {
 
 			-- Defer to let other handlers complete first
 			vim.defer_fn(function()
-				-- Re-check recursion guard in deferred callback. A reload in
-				-- progress elsewhere must not strand this notebook as raw
-				-- JSON: re-queue instead of silently abandoning.
-				if guard.is_reloading() then
-					pcall(vim.api.nvim_buf_del_var, ev.buf, "pyworks_notebook_processing")
-					vim.defer_fn(function()
-						if vim.api.nvim_buf_is_valid(ev.buf) and guard.is_reloading() then
+				local attempts = 0
+
+				local function clear_processing()
+					if vim.api.nvim_buf_is_valid(ev.buf) then
+						pcall(vim.api.nvim_buf_del_var, ev.buf, "pyworks_notebook_processing")
+					end
+				end
+
+				local function attempt_reload()
+					-- Buffer vanished while waiting: drop the work.
+					if not vim.api.nvim_buf_is_valid(ev.buf) then
+						return
+					end
+
+					-- Re-check recursion guard. A reload in progress elsewhere
+					-- must not strand this notebook as raw JSON: re-queue
+					-- (bounded) instead of clearing the processing flag early.
+					if guard.is_reloading() then
+						attempts = attempts + 1
+						if attempts >= NOTEBOOK_MAX_RETRY_ATTEMPTS then
+							clear_processing()
 							vim.notify(
 								"[pyworks] Notebook reload still busy; run :PyworksReloadNotebook to retry conversion",
 								vim.log.levels.WARN
 							)
+							return
 						end
-					end, 1500)
-					return
+						vim.defer_fn(attempt_reload, NOTEBOOK_RETRY_INTERVAL_MS)
+						return
+					end
+
+					-- Double-check the buffer still needs processing
+					local check_lines = vim.api.nvim_buf_get_lines(ev.buf, 0, 1, false)
+					local check_first = check_lines[1] or ""
+					local still_empty = #check_lines == 0 or (check_first == "" and #check_lines == 1)
+					local still_json = check_first:match("^%s*{")
+
+					if still_empty or still_json then
+						reload_notebook_buffer(filepath, { bufnr = ev.buf })
+					end
+
+					-- Clear processing flag only after final completion
+					clear_processing()
 				end
 
-				-- Double-check the buffer still exists and needs processing
-				if not vim.api.nvim_buf_is_valid(ev.buf) then
-					return
-				end
-
-				local check_lines = vim.api.nvim_buf_get_lines(ev.buf, 0, 1, false)
-				local check_first = check_lines[1] or ""
-				local still_empty = #check_lines == 0 or (check_first == "" and #check_lines == 1)
-				local still_json = check_first:match("^%s*{")
-
-				if still_empty or still_json then
-					reload_notebook_buffer(filepath, { bufnr = ev.buf })
-				end
-
-				-- Clear processing flag after completion
-				pcall(vim.api.nvim_buf_del_var, ev.buf, "pyworks_notebook_processing")
+				attempt_reload()
 			end, 500) -- Longer delay
 		end
 	end,
