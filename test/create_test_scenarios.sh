@@ -3,14 +3,110 @@
 # Create test scenarios for pyworks.nvim
 # This script creates a comprehensive test structure
 
+set -euo pipefail
+
 echo "🏗️ Creating Pyworks Test Scenarios..."
+
+SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd -P "$SCRIPT_DIR/.." && pwd)"
+
+die() {
+	echo "❌ Error: $*" >&2
+	exit 1
+}
+
+# Normalize an absolute path lexically (no external realpath/readlink needed,
+# works on macOS bash 3.2 with paths that do not exist yet).
+normalize_path() {
+	local raw="$1"
+	case "$raw" in
+		/*) ;;
+		*) return 1 ;;
+	esac
+	local IFS='/'
+	set -f
+	local -a stack=()
+	local n=0 part
+	for part in $raw; do
+		case "$part" in
+			'' | '.') ;;
+			'..')
+				[ "$n" -gt 0 ] && n=$((n - 1))
+				;;
+			*)
+				stack[$n]="$part"
+				n=$((n + 1))
+				;;
+		esac
+	done
+	set +f
+	if [ "$n" -eq 0 ]; then
+		echo "/"
+		return 0
+	fi
+	local out="" i=0
+	while [ "$i" -lt "$n" ]; do
+		out="$out/${stack[$i]}"
+		i=$((i + 1))
+	done
+	echo "$out"
+}
+
+# True if $1 is $2 or an ancestor of $2.
+is_ancestor_or_same() {
+	local ancestor="$1" path="$2"
+	if [ "$path" = "$ancestor" ]; then
+		return 0
+	fi
+	case "$path/" in
+		"$ancestor"/*) return 0 ;;
+	esac
+	return 1
+}
 
 # Override with PYWORKS_SCENARIOS_DIR (the container harness generates under
 # /sandbox, OUTSIDE the repo — otherwise the plugin's own pyproject.toml
 # marker leaks into every scenario that has no marker of its own).
-BASE_DIR="${PYWORKS_SCENARIOS_DIR:-$(dirname "$0")/scenarios}"
-rm -rf "$BASE_DIR" 2>/dev/null
-mkdir -p "$BASE_DIR"
+RAW_BASE_DIR="${PYWORKS_SCENARIOS_DIR:-}"
+if [ -n "$RAW_BASE_DIR" ]; then
+	case "$RAW_BASE_DIR" in
+		'' | '.' | '..' | '/') die "refusing dangerous PYWORKS_SCENARIOS_DIR: '$RAW_BASE_DIR'" ;;
+		/*) ;;
+		*) die "PYWORKS_SCENARIOS_DIR must be an absolute path: '$RAW_BASE_DIR'" ;;
+	esac
+	BASE_DIR="$(normalize_path "$RAW_BASE_DIR")" || die "could not normalize PYWORKS_SCENARIOS_DIR: '$RAW_BASE_DIR'"
+else
+	BASE_DIR="$SCRIPT_DIR/scenarios"
+fi
+
+# Require at least two path components (refuses top-level dirs such as /tmp,
+# /Users, /sandbox, etc. even when they aren't HOME/repo ancestors).
+case "$BASE_DIR" in
+	/*/*) ;;
+	*) die "refusing dangerous scenarios target: '$BASE_DIR'" ;;
+esac
+
+if is_ancestor_or_same "$BASE_DIR" "$REPO_ROOT"; then
+	die "refusing scenarios target that is the repo root or an ancestor of it: '$BASE_DIR'"
+fi
+if is_ancestor_or_same "$BASE_DIR" "$SCRIPT_DIR"; then
+	die "refusing scenarios target that is the script dir or an ancestor of it: '$BASE_DIR'"
+fi
+if [ -n "${HOME:-}" ]; then
+	HOME_NORM="$(normalize_path "$HOME" || true)"
+	if [ -n "$HOME_NORM" ] && is_ancestor_or_same "$BASE_DIR" "$HOME_NORM"; then
+		die "refusing scenarios target that is HOME or an ancestor of it: '$BASE_DIR'"
+	fi
+fi
+if [ -L "$BASE_DIR" ]; then
+	die "refusing symlink scenarios target: '$BASE_DIR'"
+fi
+if [ -e "$BASE_DIR" ] && [ ! -d "$BASE_DIR" ]; then
+	die "refusing scenarios target that exists and is not a directory: '$BASE_DIR'"
+fi
+
+rm -rf -- "$BASE_DIR" 2>/dev/null || true
+mkdir -p -- "$BASE_DIR"
 
 # Write a minimal, spec-valid nbformat 4.5 notebook. (Omitting the nbformat
 # field makes jupytext crash with AttributeError, which previously broke all
