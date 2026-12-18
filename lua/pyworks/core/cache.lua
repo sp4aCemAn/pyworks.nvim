@@ -18,6 +18,10 @@ local default_ttl = {
 	installed_packages = 300, -- 5 minutes (keyed installed_packages_<root>)
 }
 
+local function is_valid_ttl(value)
+	return type(value) == "number" and value == value and value > 0 and value < math.huge
+end
+
 -- Get TTL for a key type (case-insensitive prefix matching)
 local function get_ttl(key)
 	-- Normalize key to lowercase for consistent matching
@@ -25,11 +29,11 @@ local function get_ttl(key)
 
 	-- Check exact prefix matches (more predictable than pattern matching)
 	for key_type, ttl in pairs(default_ttl) do
-		if key_lower:sub(1, #key_type) == key_type then
+		if key_lower:sub(1, #key_type) == key_type and is_valid_ttl(ttl) then
 			return ttl
 		end
 	end
-	-- Default TTL if no match
+	-- Default TTL if no match (or a defensively skipped invalid override)
 	return 60
 end
 
@@ -42,11 +46,12 @@ function M.get(key)
 	end
 
 	local now = os.time()
-	-- ~= nil (not `or`): a ttl of 0 is a real "instantly expired" value,
-	-- not an absent override.
-	local ttl = get_ttl(key)
-	if entry.ttl ~= nil then
-		ttl = entry.ttl
+	-- Honor a valid per-entry TTL override; invalid/missing overrides fall
+	-- back to the default table (set/configure validate, but entries can
+	-- also come from older state).
+	local ttl = entry.ttl
+	if not is_valid_ttl(ttl) then
+		ttl = get_ttl(key)
 	end
 
 	if now - entry.timestamp > ttl then
@@ -101,7 +106,13 @@ end
 function M.set(key, value, ttl)
 	vim.validate({
 		key = { key, "string" },
-		ttl = { ttl, "number", true },
+		ttl = {
+			ttl,
+			function(candidate)
+				return is_valid_ttl(candidate)
+			end,
+			true,
+		},
 	})
 	-- Evict old entries if cache is full
 	evict_if_needed()
@@ -144,13 +155,13 @@ function M.stats()
 
 	for key, entry in pairs(cache) do
 		count = count + 1
-		-- Respect a per-entry TTL override: get() honors entry.ttl, so the
-		-- stats view must too (previously it used the default table and
-		-- misreported custom-TTL entries as expired). ~= nil, not `or`:
-		-- ttl 0 is a real value, not an absent override.
-		local ttl = get_ttl(key)
-		if entry.ttl ~= nil then
-			ttl = entry.ttl
+		-- Respect a valid per-entry TTL override: get() honors entry.ttl, so
+		-- the stats view must too (previously it used the default table and
+		-- misreported custom-TTL entries as expired). Invalid overrides fall
+		-- back to the default table, matching get().
+		local ttl = entry.ttl
+		if not is_valid_ttl(ttl) then
+			ttl = get_ttl(key)
 		end
 		if now - entry.timestamp > ttl then
 			expired = expired + 1
@@ -164,10 +175,11 @@ function M.stats()
 	}
 end
 
--- Override default TTL values
+-- Override default TTL values (invalid overrides are ignored)
 function M.configure(ttl_overrides)
+	vim.validate({ ttl_overrides = { ttl_overrides, "table", true } })
 	for key, value in pairs(ttl_overrides or {}) do
-		if default_ttl[key] then
+		if default_ttl[key] and is_valid_ttl(value) then
 			default_ttl[key] = value
 		end
 	end

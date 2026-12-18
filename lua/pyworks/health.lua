@@ -5,6 +5,41 @@ local M = {}
 
 local utils = require("pyworks.utils")
 
+local function get_configured_venv_name()
+	local ok, pyworks = pcall(require, "pyworks")
+	if ok and type(pyworks) == "table" and type(pyworks.get_config) == "function" then
+		local cok, cfg = pcall(pyworks.get_config)
+		if
+			cok
+			and type(cfg) == "table"
+			and type(cfg.python) == "table"
+			and type(cfg.python.preferred_venv_name) == "string"
+			and cfg.python.preferred_venv_name ~= ""
+		then
+			return cfg.python.preferred_venv_name
+		end
+	end
+	return ".venv"
+end
+
+-- Mirrors the cwd-scoped resolution used by diagnostics/dependencies; guarded
+-- against utils.configure/get_project_paths ordering changes in other modules.
+local function resolve_venv_path()
+	local preferred = get_configured_venv_name()
+	local project_dir, venv_path
+	if type(utils.get_project_paths) == "function" then
+		local ok, dir, path = pcall(utils.get_project_paths)
+		if ok then
+			project_dir, venv_path = dir, path
+		end
+	end
+	project_dir = project_dir or vim.fn.getcwd()
+	if preferred ~= ".venv" and (type(venv_path) ~= "string" or venv_path == project_dir .. "/.venv") then
+		venv_path = project_dir .. "/" .. preferred
+	end
+	return venv_path or (project_dir .. "/" .. preferred)
+end
+
 function M.check()
 	local health = vim.health or require("health")
 
@@ -63,7 +98,7 @@ function M.check()
 		health.ok("Python executable found")
 
 		if python.has_venv() then
-			health.ok("Python virtual environment found at .venv")
+			health.ok(string.format("Python virtual environment found at %s", resolve_venv_path()))
 
 			-- Check essential packages
 			local essentials = { "pynvim", "ipykernel", "jupyter_client" }
@@ -77,9 +112,9 @@ function M.check()
 				end
 			end
 		else
-			health.info("No Python virtual environment found", {
-				"Will be created automatically when you open a Python file",
-			})
+			health.info(
+				"No Python virtual environment found: Will be created automatically when you open a Python file"
+			)
 		end
 	else
 		health.warn("Python not found", {
@@ -95,10 +130,9 @@ function M.check()
 	if jupytext.is_jupytext_installed() then
 		health.ok("Jupytext installed (notebook viewer)")
 	else
-		health.info("Jupytext not installed", {
-			"Will prompt to install when you open a .ipynb file",
-			"Or install manually with: pip install jupytext",
-		})
+		health.info(
+			"Jupytext not installed: Will prompt to install when you open a .ipynb file; Or install manually with: pip install jupytext"
+		)
 	end
 
 	health.start("Configuration")
@@ -130,9 +164,7 @@ function M.check()
 			})
 		end
 	else
-		health.info("Python host not explicitly set", {
-			"Neovim will search for Python automatically",
-		})
+		health.info("Python host not explicitly set: Neovim will search for Python automatically")
 	end
 
 	health.start("Performance")

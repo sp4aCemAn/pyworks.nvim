@@ -37,20 +37,18 @@ local function is_debug()
 	return config.debug_mode == true or vim.g.pyworks_debug == true or vim.g.pyworks_debug == 1
 end
 
--- Check if we should suppress duplicate notifications
-local function should_suppress(message)
+-- Check if we should suppress duplicate notifications. A same-message entry
+-- only suppresses an incoming notification of equal or lower severity; a
+-- higher-severity repeat is shown and upgrades the recorded entry.
+local function should_suppress(message, level)
 	local now = vim.uv.now()
 
 	-- Collect indices to remove (expired entries)
 	local to_remove = {}
-	local found_duplicate = false
-
 	for i = #notification_history, 1, -1 do
 		local entry = notification_history[i]
 		if now - entry.time > HISTORY_TTL_SECONDS * 1000 then
 			table.insert(to_remove, i)
-		elseif entry.message == message then
-			found_duplicate = true
 		end
 	end
 
@@ -59,8 +57,24 @@ local function should_suppress(message)
 		table.remove(notification_history, i)
 	end
 
-	if found_duplicate then
-		return true
+	local duplicate_index = nil
+	for i = 1, #notification_history do
+		if notification_history[i].message == message then
+			duplicate_index = i
+			break
+		end
+	end
+
+	if duplicate_index then
+		local entry = notification_history[duplicate_index]
+		if entry.level >= level then
+			return true
+		end
+		-- Lower-severity earlier entry: show the escalation and record its
+		-- upgraded level so equal/higher repeats dedup against it.
+		entry.level = level
+		entry.time = now
+		return false
 	end
 
 	-- Enforce max size (remove oldest if at limit)
@@ -71,6 +85,7 @@ local function should_suppress(message)
 	-- Add to history
 	table.insert(notification_history, {
 		message = message,
+		level = level,
 		time = now,
 	})
 
@@ -123,7 +138,7 @@ function M.notify(message, level, options)
 
 	-- Dedup BEFORE display (a suppressed-undisplayed message must not
 	-- poison the dedup window for an actually-shown duplicate later)
-	if should_suppress(message) and not options.force then
+	if not options.force and should_suppress(message, level) then
 		return
 	end
 

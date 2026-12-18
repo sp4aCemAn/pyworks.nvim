@@ -68,6 +68,18 @@ local function safe_set(modes, lhs_, handler, opts)
 	end
 end
 
+-- Clear the per-buffer in-progress flag when a buffer is deleted/wiped so a
+-- stale entry can never block future run-all invocations (bufnr reuse is
+-- possible, and the table would otherwise leak).
+local run_all_cleanup_augroup = vim.api.nvim_create_augroup("PyworksRunAllCleanup", { clear = true })
+vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {
+	group = run_all_cleanup_augroup,
+	callback = function(ev)
+		run_all_in_progress[ev.buf] = nil
+	end,
+	desc = "Pyworks: clear run-all in-progress flag on buffer delete/wipeout",
+})
+
 -- Debug log file (set vim.g.pyworks_debug_file = "/tmp/pyworks.log" to enable)
 local function debug_log(msg)
 	local log_file = vim.g.pyworks_debug_file
@@ -314,6 +326,50 @@ local function is_markdown_cell()
 	return get_cell_engine().is_markdown_cell()
 end
 
+-- Visual-select the current cell in fallback mode (no Molten) using search +
+-- cursor APIs instead of interpolating the configured marker into :normal!.
+-- Returns true when a selection was made (visual line mode left active),
+-- false when no cell markers exist in the buffer.
+local function select_current_cell_fallback()
+	local pattern = cell_pattern()
+	local line_count = vim.api.nvim_buf_line_count(0)
+	local start_line = vim.fn.search(pattern, "bcnW")
+	local end_line
+
+	if start_line == 0 then
+		-- Cursor is before the first marker; check whether any marker exists.
+		local next_marker = vim.fn.search(pattern, "nW")
+		if next_marker == 0 then
+			return false
+		end
+		-- Select the preamble before the first marker.
+		start_line = 1
+		end_line = next_marker - 1
+		if end_line < start_line then
+			return false
+		end
+	else
+		-- Next marker starts the following cell; final cell runs through EOF.
+		vim.api.nvim_win_set_cursor(0, { start_line, 0 })
+		local next_marker = vim.fn.search(pattern, "nW")
+		if next_marker == 0 then
+			end_line = line_count
+		else
+			end_line = next_marker - 1
+		end
+		if end_line < start_line then
+			end_line = start_line
+		end
+	end
+
+	vim.api.nvim_win_set_cursor(0, { start_line, 0 })
+	vim.cmd("normal! V")
+	if end_line > start_line then
+		vim.api.nvim_win_set_cursor(0, { end_line, 0 })
+	end
+	return true
+end
+
 -- Suppress Molten events during navigation (workaround for Molten extmark bug)
 -- Uses API calls instead of normal! commands to work from any mode (including terminal)
 local function with_suppressed_events(fn)
@@ -358,8 +414,9 @@ function M.setup_buffer_keymaps()
 					end
 
 					vim.notify("Initializing " .. kernel .. " kernel...", vim.log.levels.INFO)
-					local ok =
-						error_handler.protected_call(vim.cmd, "Failed to initialize kernel", "MoltenInit " .. kernel)
+					local ok = error_handler.protected_call(function()
+						vim.cmd("MoltenInit " .. kernel)
+					end, "Failed to initialize kernel")
 					if not ok then
 						vim.notify("Failed to initialize kernel: " .. kernel, vim.log.levels.WARN)
 						return
@@ -372,7 +429,9 @@ function M.setup_buffer_keymaps()
 						if vim.api.nvim_get_current_buf() ~= bufnr then
 							return
 						end
-						error_handler.protected_call(vim.cmd, "Failed to evaluate line", "MoltenEvaluateLine")
+						error_handler.protected_call(function()
+							vim.cmd("MoltenEvaluateLine")
+						end, "Failed to evaluate line")
 						local cursor = vim.api.nvim_win_get_cursor(0)
 						local next_line = cursor[1] + 1
 						local last_line = vim.api.nvim_buf_line_count(bufnr)
@@ -745,15 +804,7 @@ function M.setup_buffer_keymaps()
 		-- Fallback keymaps when Molten is not available (select text for manual copying)
 
 		safe_set("n", lhs("select_cell", "<leader>jv"), function()
-			-- Use pcall to handle E486 (pattern not found) gracefully
-			local ok = pcall(function()
-				local cp = cell_pattern():gsub("/", "\\/")
-				vim.cmd("normal! ?" .. cp .. "\\|^```\\|^```{<CR>")
-				vim.cmd("normal! V")
-				vim.cmd("normal! /" .. cp .. "\\|^```\\|^```{<CR>")
-				vim.cmd("normal! k")
-			end)
-			if ok then
+			if select_current_cell_fallback() then
 				vim.notify("Molten not available. Cell selected for manual copy.", vim.log.levels.WARN)
 			else
 				vim.notify("No cell markers found", vim.log.levels.INFO)
@@ -830,7 +881,9 @@ function M.setup_molten_keymaps()
 		safe_set("n", lhs("kernel_init", "<leader>mi"), function()
 			vim.ui.input({ prompt = "Kernel name: " }, function(input)
 				if input and input:match("^[%w%-_%.]+$") then
-					vim.cmd("MoltenInit " .. input)
+					error_handler.protected_call(function()
+						vim.cmd("MoltenInit " .. input)
+					end, "Failed to initialize kernel")
 				elseif input and input ~= "" then
 					vim.notify(
 						"Invalid kernel name: only letters, numbers, hyphens, underscores, dots allowed",
@@ -869,5 +922,7 @@ M._is_markdown_cell = is_markdown_cell
 M._wait_for_cell_completion = wait_for_cell_completion
 M._get_molten_namespace = get_molten_namespace
 M._with_suppressed_events = with_suppressed_events
+M._select_current_cell_fallback = select_current_cell_fallback
+M._run_all_in_progress = run_all_in_progress
 
 return M

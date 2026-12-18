@@ -37,7 +37,8 @@ local function config_cell_marker()
 	return get_cell_engine().get_marker()
 end
 
-local function classify_marker(marker_text)
+function M.classify_marker(marker_text)
+	vim.validate({ marker_text = { marker_text, "string" } })
 	-- The type tag must directly follow the marker: "# %% [markdown] title".
 	-- A bare substring match would misclassify code cells whose TITLE
 	-- contains the literal "[markdown]".
@@ -117,7 +118,7 @@ function M.for_buffer(bufnr)
 		table.insert(cells, {
 			index = idx,
 			marker_line = marker.line,
-			type = classify_marker(marker.text),
+			type = M.classify_marker(marker.text),
 			start_line = marker.line + 1,
 			end_line = (next_marker and (next_marker.line - 1)) or line_count,
 			marker_text = marker.text,

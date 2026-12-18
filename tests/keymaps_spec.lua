@@ -35,17 +35,23 @@ describe("keymaps", function()
 			-- with or without Molten. NOTE: map.lhs comes back with the leader
 			-- key EXPANDED (nvim_buf_get_keymap returns raw bytes), so match
 			-- on the suffix — the same trick the jk test below uses.
+			-- <leader>j] (Next cell) is registered unconditionally (with or
+			-- without Molten), so it is a deterministic non-Molten map to assert.
 			local maps = vim.api.nvim_buf_get_keymap(test_bufnr, "n")
 			local has_pyworks_map = false
+			local has_next_cell = false
 			for _, map in ipairs(maps) do
 				local lhs = map.lhs or ""
 				if lhs:match("j[jklv%]%[]$") then
 					has_pyworks_map = true
-					break
+				end
+				if map.desc == "Next cell" then
+					has_next_cell = true
 				end
 			end
 
 			assert.is_true(has_pyworks_map, "buffer keymaps must be registered after setup")
+			assert.is_true(has_next_cell, "expected buffer-local Next cell keymap (<leader>j])")
 		end)
 	end)
 
@@ -879,19 +885,235 @@ describe("keymaps", function()
 			-- Verify navigation keymaps exist — these are set with or
 			-- without Molten (unconditional block in setup_buffer_keymaps).
 			-- map.lhs arrives with the leader EXPANDED, so suffix-match.
+			-- Descriptions are asserted too (both always set, with or without Molten).
 			local maps = vim.api.nvim_buf_get_keymap(test_bufnr, "n")
 			local next_map, prev_map = false, false
+			local nav_descs = {}
 			for _, map in ipairs(maps) do
 				local lhs = map.lhs or ""
 				if lhs:match("j%]$") then
 					next_map = true
-				elseif lhs:match("j%[$") then
+				end
+				if lhs:match("j%[$") then
 					prev_map = true
+				end
+				if map.desc then
+					nav_descs[map.desc] = true
 				end
 			end
 
 			assert.is_true(next_map, "<leader>j] must be registered")
 			assert.is_true(prev_map, "<leader>j[ must be registered")
+			assert.is_true(nav_descs["Next cell"], "expected Next cell navigation keymap")
+			assert.is_true(nav_descs["Previous cell"], "expected Previous cell navigation keymap")
+		end)
+	end)
+
+	describe("fallback cell selection (<leader>jv)", function()
+		after_each(function()
+			require("pyworks.core.cell_engine").configure({ cell_marker = "# %%" })
+		end)
+
+		local function leave_visual()
+			if vim.fn.mode():match("[vV\22]") then
+				vim.cmd.normal({ "<Esc>", bang = true })
+			end
+		end
+
+		local function selection_lines()
+			local anchor = vim.fn.getpos("v")
+			local cursor = vim.fn.getpos(".")
+			local start_line = math.min(anchor[2], cursor[2])
+			local end_line = math.max(anchor[2], cursor[2])
+			local mode = vim.fn.mode()
+			leave_visual()
+			return start_line, end_line, mode
+		end
+
+		it("selects the current cell through line before the next marker", function()
+			vim.api.nvim_buf_set_lines(test_bufnr, 0, -1, false, {
+				"# %%",
+				"a = 1",
+				"b = 2",
+				"# %%",
+				"c = 3",
+				"# %%",
+				"d = 4",
+				"e = 5",
+			})
+			vim.api.nvim_win_set_cursor(0, { 5, 0 })
+
+			assert.is_true(keymaps._select_current_cell_fallback())
+			local start_line, end_line, mode = selection_lines()
+			assert.equals("V", mode)
+			assert.equals(4, start_line)
+			assert.equals(5, end_line)
+		end)
+
+		it("selects the last cell through EOF when there is no next marker", function()
+			vim.api.nvim_buf_set_lines(test_bufnr, 0, -1, false, {
+				"# %%",
+				"a = 1",
+				"# %%",
+				"b = 2",
+				"c = 3",
+			})
+			vim.api.nvim_win_set_cursor(0, { 4, 0 })
+
+			assert.is_true(keymaps._select_current_cell_fallback())
+			local start_line, end_line, mode = selection_lines()
+			assert.equals("V", mode)
+			assert.equals(3, start_line)
+			assert.equals(5, end_line)
+		end)
+
+		it("returns false without markers and leaves cursor/mode alone", function()
+			vim.api.nvim_buf_set_lines(test_bufnr, 0, -1, false, {
+				"x = 1",
+				"y = 2",
+			})
+			vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+			assert.is_false(keymaps._select_current_cell_fallback())
+			assert.equals("n", vim.fn.mode())
+			local cursor = vim.api.nvim_win_get_cursor(0)
+			assert.equals(2, cursor[1])
+		end)
+
+		it("works with custom markers containing / and ?", function()
+			require("pyworks.core.cell_engine").configure({ cell_marker = "# / ? cell" })
+			vim.api.nvim_buf_set_lines(test_bufnr, 0, -1, false, {
+				"# / ? cell",
+				"x = 1",
+				"# / ? cell",
+				"y = 2",
+			})
+			vim.api.nvim_win_set_cursor(0, { 4, 0 })
+
+			assert.is_true(keymaps._select_current_cell_fallback())
+			local start_line, end_line, mode = selection_lines()
+			assert.equals("V", mode)
+			assert.equals(3, start_line)
+			assert.equals(4, end_line)
+		end)
+
+		it("keymap notifies selection and no-marker outcomes", function()
+			pcall(vim.api.nvim_del_user_command, "MoltenInit")
+			local notes = {}
+			local original_notify = vim.notify
+			vim.notify = function(msg)
+				table.insert(notes, tostring(msg))
+			end
+
+			keymaps.setup_buffer_keymaps()
+			local callback
+			for _, map in ipairs(vim.api.nvim_buf_get_keymap(test_bufnr, "n")) do
+				if map.desc == "Select current cell (Molten not available)" then
+					callback = map.callback
+					break
+				end
+			end
+			assert.is_function(callback, "fallback <leader>jv map must be registered without Molten")
+
+			vim.api.nvim_buf_set_lines(test_bufnr, 0, -1, false, { "# %%", "a = 1", "# %%", "b = 2" })
+			vim.api.nvim_win_set_cursor(0, { 2, 0 })
+			callback()
+			assert.is_truthy(notes[1]:match("Molten not available%. Cell selected for manual copy%."))
+			leave_visual()
+
+			notes = {}
+			vim.api.nvim_buf_set_lines(test_bufnr, 0, -1, false, { "x = 1", "y = 2" })
+			vim.api.nvim_win_set_cursor(0, { 1, 0 })
+			callback()
+			assert.is_truthy(notes[1]:match("No cell markers found"))
+			vim.notify = original_notify
+		end)
+	end)
+
+	describe("run-all in-progress cleanup", function()
+		it("clears the flag on BufDelete/BufWipeout for that buffer only", function()
+			local buf1 = vim.api.nvim_create_buf(false, true)
+			local buf2 = vim.api.nvim_create_buf(false, true)
+			keymaps._run_all_in_progress[buf1] = true
+			keymaps._run_all_in_progress[buf2] = true
+
+			vim.api.nvim_buf_delete(buf1, { force = true })
+
+			assert.is_nil(keymaps._run_all_in_progress[buf1])
+			assert.is_true(keymaps._run_all_in_progress[buf2])
+
+			vim.api.nvim_buf_delete(buf2, { force = true })
+			assert.is_nil(keymaps._run_all_in_progress[buf2])
+		end)
+	end)
+
+	describe("molten kernel init (<leader>mi)", function()
+		local original_input
+		local original_notify
+		local notes
+		local calls
+		local should_fail
+
+		before_each(function()
+			original_input = vim.ui.input
+			original_notify = vim.notify
+			notes = {}
+			calls = {}
+			should_fail = false
+			vim.notify = function(msg)
+				table.insert(notes, tostring(msg))
+			end
+			pcall(vim.api.nvim_del_user_command, "MoltenInit")
+			vim.api.nvim_create_user_command("MoltenInit", function(opts)
+				if should_fail then
+					error("stub kernel failure")
+				end
+				table.insert(calls, opts.args)
+			end, { nargs = "?", desc = "pyworks test stub" })
+			keymaps.setup_molten_keymaps()
+		end)
+
+		after_each(function()
+			vim.ui.input = original_input
+			vim.notify = original_notify
+			pcall(vim.api.nvim_del_user_command, "MoltenInit")
+		end)
+
+		local function trigger_init(input_value)
+			local callback
+			for _, map in ipairs(vim.api.nvim_buf_get_keymap(test_bufnr, "n")) do
+				if map.desc == "Initialize kernel" then
+					callback = map.callback
+					break
+				end
+			end
+			assert.is_function(callback, "<leader>mi must be mapped when MoltenInit exists")
+			vim.ui.input = function(_opts, cb)
+				cb(input_value)
+			end
+			return callback
+		end
+
+		it("passes a valid kernel name to MoltenInit", function()
+			trigger_init("python3")()
+			assert.same({ "python3" }, calls)
+		end)
+
+		it("catches failing MoltenInit without throwing and notifies", function()
+			should_fail = true
+			local callback = trigger_init("python3")
+			local ok, err = pcall(callback)
+			assert.is_true(ok, "failing MoltenInit must be protected: " .. tostring(err))
+			local combined = table.concat(notes, "\n")
+			assert.is_truthy(combined:match("Failed to initialize kernel"))
+		end)
+
+		it("blocks invalid kernel names before MoltenInit", function()
+			local callback = trigger_init("python3 | echo pwned")
+			callback()
+			assert.same({}, calls)
+			local combined = table.concat(notes, "\n")
+			assert.is_truthy(combined:match("Invalid kernel name"))
 		end)
 	end)
 

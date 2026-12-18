@@ -10,6 +10,7 @@ local autocmd_rule = require("lint.rules.autocmd_missing_desc")
 local context = require("lint.context")
 local health_rule = require("lint.rules.health_extra_arg")
 local lint = require("lint")
+local lint_cli = require("lint.cli")
 local marker_rule = require("lint.rules.no_hardcoded_cell_marker")
 local suppress = require("lint.suppress")
 
@@ -238,5 +239,89 @@ describe("lint: runner end-to-end", function()
 		write_sample('-- pyworks-lint: disable-next-line health-extra-arg\nvim.health.info("a", { "b" })\n')
 		local res = lint.run({ targets = { tmp }, baseline = false, output = false, quiet = true })
 		assert.equals(0, #res.findings)
+	end)
+end)
+
+describe("lint: cli env bridge", function()
+	local tmp
+
+	before_each(function()
+		tmp = vim.fn.tempname()
+		vim.fn.mkdir(tmp, "p")
+	end)
+
+	after_each(function()
+		pcall(vim.fn.delete, tmp, "rf")
+	end)
+
+	it("parses env options without splitting quoted/backslash/semicolon/newline targets", function()
+		local opts, gate = lint_cli.opts_from_env({
+			PYWORKS_LINT_TARGET_COUNT = "3",
+			PYWORKS_LINT_TARGET_1 = [[a"b']],
+			PYWORKS_LINT_TARGET_2 = [[c\d;e]],
+			PYWORKS_LINT_TARGET_3 = "f\ng",
+			PYWORKS_LINT_DUMP = "0",
+			PYWORKS_LINT_JSON = "1",
+			PYWORKS_LINT_OUTPUT = "-",
+			PYWORKS_LINT_GATE = "1",
+		})
+		assert.same({ [[a"b']], [[c\d;e]], "f\ng" }, opts.targets)
+		assert.is_false(opts.dump)
+		assert.is_true(opts.json)
+		assert.equals("-", opts.output)
+		assert.is_true(gate)
+	end)
+
+	it("rejects malformed target count and missing target vars", function()
+		assert.has_error(function()
+			lint_cli.opts_from_env({ PYWORKS_LINT_TARGET_COUNT = "nope" })
+		end)
+		assert.has_error(function()
+			lint_cli.opts_from_env({ PYWORKS_LINT_TARGET_COUNT = "2", PYWORKS_LINT_TARGET_1 = "only-one" })
+		end)
+	end)
+
+	it("gate keys off actual findings, not report files, with --json and -o -", function()
+		local sample = tmp .. "/sample.lua"
+		local report = tmp .. "/report.txt"
+		local fh = assert(io.open(sample, "w"))
+		fh:write('local m = "# %%"\n')
+		fh:close()
+		-- Stale report claims clean findings; the actual run has a finding.
+		local rf = assert(io.open(report, "w"))
+		rf:write("Findings: 0\n")
+		rf:close()
+
+		local env = {
+			PYWORKS_LINT_TARGET_COUNT = "1",
+			PYWORKS_LINT_TARGET_1 = sample,
+			PYWORKS_LINT_JSON = "1",
+			PYWORKS_LINT_OUTPUT = "-",
+			PYWORKS_LINT_GATE = "1",
+		}
+		local code, res = lint_cli.execute(env)
+		assert.equals(1, code)
+		assert.is_true(#res.findings > 0)
+
+		-- Clean file with a stale report claiming findings must pass.
+		fh = assert(io.open(sample, "w"))
+		fh:write("local ok = 1\n")
+		fh:close()
+		local rf2 = assert(io.open(report, "w"))
+		rf2:write("Findings: 5\n")
+		rf2:close()
+		env.PYWORKS_LINT_OUTPUT = report
+		code, res = lint_cli.execute(env)
+		assert.equals(0, code)
+		assert.equals(0, #res.findings)
+
+		-- Advisory mode (gate off) exits 0 even with findings.
+		fh = assert(io.open(sample, "w"))
+		fh:write('local m = "# %%"\n')
+		fh:close()
+		env.PYWORKS_LINT_OUTPUT = "-"
+		env.PYWORKS_LINT_GATE = "0"
+		code = lint_cli.execute(env)
+		assert.equals(0, code)
 	end)
 end)

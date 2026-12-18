@@ -78,6 +78,7 @@ describe("python command security", function()
 			local ok, result = pcall(python.install_packages, {
 				"--index-url",
 				"http://evil/simple",
+				"--extra-index-url",
 				"extra-index-url", -- option lookalike: charset-valid, denied
 			}, filepath)
 

@@ -206,9 +206,156 @@ describe("jupytext", function()
 			local first = vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1]
 			assert.is_false(first:match("^%s*{") ~= nil, "buffer should be percent-format, not JSON")
 			assert.is_false(vim.bo[bufnr].modified)
+			assert.is_true(vim.bo[bufnr].modifiable)
+			assert.is_true(vim.b[bufnr].pyworks_notebook_loaded)
+			assert.equals(nb_path, vim.b[bufnr].pyworks_notebook_path)
 
 			vim.api.nvim_buf_delete(bufnr, { force = true })
 			vim.fn.delete(dir, "rf")
+		end)
+	end)
+
+	describe("notebook write/reload safety", function()
+		local notifications = require("pyworks.core.notifications")
+		local orig_find, orig_notify_error, orig_notify
+		local notify_calls
+		local tmp_dir
+		local valid_ipynb = '{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}'
+
+		before_each(function()
+			tmp_dir = vim.fn.tempname()
+			vim.fn.mkdir(tmp_dir, "p")
+			orig_find = jupytext.find_jupytext_cli
+			orig_notify_error = notifications.notify_error
+			orig_notify = notifications.notify
+			notify_calls = {}
+			notifications.notify = function(msg, level)
+				table.insert(notify_calls, { msg = msg, level = level })
+			end
+			notifications.notify_error = function(msg)
+				table.insert(notify_calls, { msg = msg, level = vim.log.levels.ERROR })
+			end
+			jupytext.setup_notebook_handler()
+		end)
+
+		after_each(function()
+			jupytext.find_jupytext_cli = orig_find
+			notifications.notify_error = orig_notify_error
+			notifications.notify = orig_notify
+			vim.fn.delete(tmp_dir, "rf")
+		end)
+
+		it("sets safe fallback buffer flags and returns false when conversion fails", function()
+			local nb_path = tmp_dir .. "/fallback.ipynb"
+			vim.fn.writefile({ valid_ipynb }, nb_path)
+
+			local bufnr = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_buf_set_name(bufnr, nb_path)
+			vim.bo[bufnr].buftype = ""
+			vim.b[bufnr].pyworks_notebook_loaded = true
+			vim.b[bufnr].pyworks_notebook_path = nb_path
+			vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { "stale converted text" })
+			vim.bo[bufnr].modified = true
+
+			jupytext.find_jupytext_cli = function()
+				return nil
+			end
+			local ok = jupytext.reload_notebook(bufnr, true)
+
+			assert.is_false(ok)
+			assert.is_nil(vim.b[bufnr].pyworks_notebook_loaded)
+			assert.is_nil(vim.b[bufnr].pyworks_notebook_path)
+			assert.equals("json", vim.bo[bufnr].filetype)
+			assert.is_false(vim.bo[bufnr].modifiable)
+			assert.is_false(vim.bo[bufnr].modified)
+			assert.equals(valid_ipynb, vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1])
+
+			vim.api.nvim_buf_delete(bufnr, { force = true })
+		end)
+
+		it("clears fallback flags when the conversion and file read both fail", function()
+			local nb_path = tmp_dir .. "/missing.ipynb"
+
+			local bufnr = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_buf_set_name(bufnr, nb_path)
+			vim.bo[bufnr].buftype = ""
+			vim.b[bufnr].pyworks_notebook_loaded = true
+			vim.b[bufnr].pyworks_notebook_path = nb_path
+			vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { "stale" })
+			vim.bo[bufnr].modified = true
+
+			jupytext.find_jupytext_cli = function()
+				return nil
+			end
+			local ok = jupytext.reload_notebook(bufnr, true)
+
+			assert.is_false(ok)
+			assert.is_nil(vim.b[bufnr].pyworks_notebook_loaded)
+			assert.is_nil(vim.b[bufnr].pyworks_notebook_path)
+			assert.equals("text", vim.bo[bufnr].filetype)
+			assert.is_false(vim.bo[bufnr].modifiable)
+			assert.is_false(vim.bo[bufnr].modified)
+
+			vim.api.nvim_buf_delete(bufnr, { force = true })
+		end)
+
+		it("BufWriteCmd refuses a non-loaded buffer and leaves the file byte-identical", function()
+			local nb_path = tmp_dir .. "/refuse.ipynb"
+			local sentinel = '{"sentinel": "original bytes"}'
+			vim.fn.writefile({ sentinel }, nb_path)
+
+			local bufnr = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_buf_set_name(bufnr, nb_path)
+			vim.bo[bufnr].buftype = ""
+			vim.b[bufnr].pyworks_notebook_loaded = nil
+			vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { "# %%", "print(999)" })
+			vim.bo[bufnr].modified = true
+
+			pcall(vim.api.nvim_buf_call, bufnr, function()
+				vim.cmd("silent write!")
+			end)
+
+			assert.equals(sentinel, table.concat(vim.fn.readfile(nb_path), "\n"))
+			local refused = false
+			for _, call in ipairs(notify_calls) do
+				if tostring(call.msg):match("Refusing to overwrite notebook") then
+					refused = true
+					assert.equals(vim.log.levels.ERROR, call.level)
+				end
+			end
+			assert.is_true(refused, "refusal must notify via notify_error")
+			assert.is_true(vim.bo[bufnr].modified)
+
+			vim.api.nvim_buf_delete(bufnr, { force = true })
+		end)
+
+		it("BufWriteCmd writes converted notebook when buffer is loaded", function()
+			if jupytext.find_jupytext_cli() == nil then
+				return
+			end
+
+			local nb_path = tmp_dir .. "/write_ok.ipynb"
+			vim.fn.writefile({ valid_ipynb }, nb_path)
+
+			local bufnr = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_buf_set_name(bufnr, nb_path)
+			vim.bo[bufnr].buftype = ""
+			vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { "# %%", "print(1)" })
+			vim.bo[bufnr].filetype = "python"
+			vim.b[bufnr].pyworks_notebook_loaded = true
+			vim.b[bufnr].pyworks_notebook_path = nb_path
+			vim.bo[bufnr].modified = true
+
+			pcall(vim.api.nvim_buf_call, bufnr, function()
+				vim.cmd("silent write!")
+			end)
+
+			local decoded = vim.fn.json_decode(vim.fn.readfile(nb_path))
+			assert.equals(4, decoded.nbformat)
+			assert.is_true(#decoded.cells >= 1)
+			assert.is_false(vim.bo[bufnr].modified)
+
+			vim.api.nvim_buf_delete(bufnr, { force = true })
 		end)
 	end)
 end)

@@ -283,6 +283,7 @@ local function read_notebook(bufnr, filepath)
 				table.remove(lines)
 			end
 
+			vim.bo[bufnr].modifiable = true
 			vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
 			vim.bo[bufnr].filetype = "python"
 			vim.bo[bufnr].modified = false
@@ -291,23 +292,15 @@ local function read_notebook(bufnr, filepath)
 			vim.b[bufnr].pyworks_notebook_path = filepath
 			vim.b[bufnr].pyworks_notebook_loaded = true
 		else
-			-- Conversion failed - show JSON fallback with helpful message
+			-- Conversion failed - show JSON fallback with helpful message.
+			-- This buffer is NOT a loaded percent-format notebook: clear the
+			-- flags so BufWriteCmd refuses to overwrite the file with a
+			-- conversion of the raw JSON/fallback text.
 			local read_ok, file_content = pcall(vim.fn.readfile, filepath)
+			vim.bo[bufnr].modifiable = true
 			if read_ok then
 				vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, file_content)
 				vim.bo[bufnr].filetype = "json"
-				vim.bo[bufnr].modifiable = false
-
-				vim.schedule(function()
-					notifications.notify("Notebook opened in JSON view (jupytext not available)", vim.log.levels.WARN)
-					if convert_err then
-						notifications.notify("Error: " .. convert_err, vim.log.levels.DEBUG)
-					end
-					notifications.notify(
-						"Run :PyworksSetup to install jupytext, then :PyworksReloadNotebook to retry",
-						vim.log.levels.INFO
-					)
-				end)
 			else
 				vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
 					"Error: Could not read notebook file",
@@ -318,7 +311,23 @@ local function read_notebook(bufnr, filepath)
 					"then :PyworksReloadNotebook to retry conversion",
 				})
 				vim.bo[bufnr].filetype = "text"
-				vim.bo[bufnr].modifiable = false
+			end
+			vim.bo[bufnr].modified = false
+			vim.bo[bufnr].modifiable = false
+			vim.b[bufnr].pyworks_notebook_loaded = nil
+			vim.b[bufnr].pyworks_notebook_path = nil
+
+			if read_ok then
+				vim.schedule(function()
+					notifications.notify("Notebook opened in JSON view (jupytext not available)", vim.log.levels.WARN)
+					if convert_err then
+						notifications.notify("Error: " .. convert_err, vim.log.levels.DEBUG)
+					end
+					notifications.notify(
+						"Run :PyworksSetup to install jupytext, then :PyworksReloadNotebook to retry",
+						vim.log.levels.INFO
+					)
+				end)
 			end
 		end
 	end)
@@ -327,6 +336,16 @@ local function read_notebook(bufnr, filepath)
 	processing_buffers[bufnr] = nil
 
 	if not ok then
+		-- An unexpected error must never leave the buffer marked as a loaded
+		-- percent-format notebook (that would let BufWriteCmd overwrite disk).
+		if vim.api.nvim_buf_is_valid(bufnr) then
+			pcall(function()
+				vim.b[bufnr].pyworks_notebook_loaded = nil
+				vim.b[bufnr].pyworks_notebook_path = nil
+				vim.bo[bufnr].modified = false
+				vim.bo[bufnr].modifiable = false
+			end)
+		end
 		error(err)
 	end
 end
@@ -459,6 +478,17 @@ function M.setup_notebook_handler()
 		pattern = "*.ipynb",
 		callback = function(ev)
 			local bufnr = ev.buf
+
+			-- Refuse to write unless this buffer actually holds the
+			-- percent-format conversion. Writing raw JSON/fallback text back
+			-- through jupytext would destroy the notebook on disk.
+			if vim.b[bufnr].pyworks_notebook_loaded ~= true then
+				notifications.notify_error(
+					"Refusing to overwrite notebook: buffer was not loaded as percent-format Python"
+				)
+				return
+			end
+
 			local filepath = vim.b[bufnr].pyworks_notebook_path or ev.match
 
 			-- Ensure absolute path
@@ -530,10 +560,15 @@ function M.reload_notebook(bufnr, force)
 	-- Clear cache to force re-check of jupytext availability
 	cache.invalidate_pattern("^jupytext_installed_")
 
-	-- Re-read the notebook
+	-- Re-read the notebook. Report actual success: conversion failure (JSON
+	-- fallback) or an error both return false.
 	vim.bo[bufnr].modifiable = true
-	read_notebook(bufnr, filepath)
-	return true
+	local ok, err = pcall(read_notebook, bufnr, filepath)
+	if not ok then
+		notifications.notify_error("Failed to reload notebook: " .. tostring(err))
+		return false
+	end
+	return vim.b[bufnr].pyworks_notebook_loaded == true
 end
 
 return M

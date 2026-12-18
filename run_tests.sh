@@ -48,6 +48,11 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         -f|--file)
+            if [ $# -lt 2 ] || [ -z "$2" ]; then
+                echo "❌ Error: $1 requires a test file argument" >&2
+                echo "Use -h or --help for usage information" >&2
+                exit 1
+            fi
             TEST_FILE="$2"
             shift 2
             ;;
@@ -55,8 +60,8 @@ while [[ $# -gt 0 ]]; do
             echo "Usage: $0 [options]"
             echo ""
             echo "Options:"
-            echo "  -v, --verbose     Show detailed output"
-            echo "  -f, --file FILE   Run specific test file"
+            echo "  -v, --verbose     Show detailed output (nvim -V2)"
+            echo "  -f, --file FILE   Run specific test file (under tests/)"
             echo "  -h, --help        Show this help"
             echo ""
             echo "Examples:"
@@ -73,7 +78,21 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Run tests
+if [ -n "$TEST_FILE" ] && [ ! -f "tests/$TEST_FILE" ]; then
+    echo "❌ Error: test file not found: tests/$TEST_FILE" >&2
+    exit 1
+fi
+
+run_nvim() {
+    if [ "$VERBOSE" -eq 1 ]; then
+        nvim --headless -V2 "$@"
+    else
+        nvim --headless "$@"
+    fi
+}
+
+# Run tests. Only guard the nvim invocation so preflight failures stay strict,
+# and always print the summary banner before exiting with nvim's status.
 EXIT_CODE=0
 if [ -n "$TEST_FILE" ]; then
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -81,9 +100,11 @@ if [ -n "$TEST_FILE" ]; then
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
 
-    nvim --headless \
-        -u tests/minimal_init.lua \
-        -c "PlenaryBustedFile tests/$TEST_FILE" \
+    # Pass the test path through the environment instead of interpolating it
+    # into Lua source (quotes/newlines/semicolons in filenames stay inert).
+    export PYWORKS_TEST_FILE="tests/$TEST_FILE"
+    run_nvim -u tests/minimal_init.lua \
+        -c "lua require('plenary.test_harness').test_file(vim.env.PYWORKS_TEST_FILE)" \
         -c "qa!" || EXIT_CODE=$?
 else
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -91,8 +112,7 @@ else
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
 
-    nvim --headless \
-        -u tests/minimal_init.lua \
+    run_nvim -u tests/minimal_init.lua \
         -c "lua require('plenary.test_harness').test_directory('tests/', {minimal_init = 'tests/minimal_init.lua'})" \
         -c "qa!" || EXIT_CODE=$?
 fi

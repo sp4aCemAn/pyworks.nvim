@@ -2,13 +2,58 @@
 -- Tests setup function and command registration
 
 describe("pyworks", function()
+	local function clear_pyworks_commands()
+		local commands = vim.api.nvim_get_commands({ builtin = false })
+		for name in pairs(commands) do
+			if name:match("^Pyworks") then
+				pcall(vim.api.nvim_del_user_command, name)
+			end
+		end
+	end
+
+	local function setup_with_capture(opts)
+		vim.g.pyworks_setup_complete = nil
+		package.loaded["pyworks"] = nil
+		package.loaded["pyworks.init"] = nil
+		local notifications = {}
+		local notify_orig = vim.notify
+		vim.notify = function(msg, level)
+			table.insert(notifications, { msg = tostring(msg), level = level })
+		end
+		local ok, err = pcall(function()
+			require("pyworks").setup(opts)
+		end)
+		vim.notify = notify_orig
+		assert.is_true(ok, "setup() must not error: " .. tostring(err))
+		return notifications, require("pyworks").get_config()
+	end
+
+	local function has_warning(notifications, pattern)
+		for _, n in ipairs(notifications) do
+			if n.msg:match(pattern) then
+				return true
+			end
+		end
+		return false
+	end
+
 	-- Reset state before each test
 	before_each(function()
 		-- Clear setup flag to allow re-running setup
 		vim.g.pyworks_setup_complete = nil
-		-- Clear any cached modules
+		-- Clear any cached modules (fresh config/module state per test)
 		package.loaded["pyworks"] = nil
 		package.loaded["pyworks.init"] = nil
+		package.loaded["pyworks.utils"] = nil
+		package.loaded["pyworks.languages.python"] = nil
+		package.loaded["pyworks.core.packages"] = nil
+		package.loaded["pyworks.core.cache"] = nil
+		package.loaded["pyworks.core.cell_engine"] = nil
+		package.loaded["pyworks.commands.create"] = nil
+		package.loaded["pyworks.commands.format_cell"] = nil
+		vim.env.VIRTUAL_ENV = nil
+		vim.env.CONDA_PREFIX = nil
+		clear_pyworks_commands()
 	end)
 
 	describe("setup", function()
@@ -122,7 +167,9 @@ describe("pyworks", function()
 		end)
 
 		it("should register PyworksDiagnostics command", function()
-			require("pyworks")
+			local pyworks = require("pyworks")
+			pyworks.setup()
+
 			local exists = vim.fn.exists(":PyworksDiagnostics") == 2
 
 			assert.is_true(exists, "PyworksDiagnostics command should be registered")
@@ -326,6 +373,152 @@ describe("pyworks", function()
 			package.loaded["image"] = nil
 
 			assert.equals(0, setup_calls, "pyworks must not re-setup a user-configured image.nvim")
+		end)
+	end)
+
+	describe("preferred_venv_name config", function()
+		it("accepts a valid single-segment custom name", function()
+			local notifications, config = setup_with_capture({ python = { preferred_venv_name = ".myvenv" } })
+			assert.equals(".myvenv", config.python.preferred_venv_name)
+			assert.is_false(has_warning(notifications, "preferred_venv_name"))
+		end)
+
+		it("warns and falls back to .venv on invalid names", function()
+			local invalid_names = { 123, false, {}, "", "   ", "a/b", "a\\b", ".", ".." }
+			for _, name in ipairs(invalid_names) do
+				local notifications, config = setup_with_capture({ python = { preferred_venv_name = name } })
+				assert.equals(
+					".venv",
+					config.python.preferred_venv_name,
+					"invalid name " .. vim.inspect(name) .. " must fall back to .venv"
+				)
+				assert.is_true(
+					has_warning(notifications, "preferred_venv_name"),
+					"expected a config warning for " .. vim.inspect(name)
+				)
+			end
+		end)
+
+		it("setup_python_host resolves the configured venv during setup", function()
+			local temp_dir = vim.fn.tempname()
+			vim.fn.mkdir(temp_dir .. "/.myvenv/bin", "p")
+			local python_bin = temp_dir .. "/.myvenv/bin/python3"
+			vim.fn.writefile({ "#!/bin/sh\nexit 0\n" }, python_bin)
+			vim.uv.fs_chmod(python_bin, 493) -- 0755
+
+			local saved_cwd = vim.fn.getcwd()
+			local saved_host = vim.g.python3_host_prog
+			local saved_package_path = package.path
+			local repo_root = vim.fn.fnamemodify(saved_cwd, ":p")
+			package.path = repo_root .. "lua/?.lua;" .. repo_root .. "lua/?/init.lua;" .. package.path
+			vim.fn.chdir(temp_dir)
+			local cwd = vim.fn.getcwd()
+			local expected_python = cwd .. "/.myvenv/bin/python3"
+			vim.g.python3_host_prog = nil
+
+			local ok, err = pcall(function()
+				local pyworks = require("pyworks")
+				pyworks.setup({ python = { preferred_venv_name = ".myvenv", auto_install_essentials = false } })
+				assert.equals(".myvenv", pyworks.get_config().python.preferred_venv_name)
+				assert.equals(expected_python, vim.g.python3_host_prog)
+				local project_dir, venv_path = require("pyworks.utils").get_project_paths()
+				assert.equals(cwd, project_dir)
+				assert.equals(cwd .. "/.myvenv", venv_path)
+			end)
+
+			vim.fn.chdir(saved_cwd)
+			package.path = saved_package_path
+			vim.g.python3_host_prog = saved_host
+			vim.fn.delete(temp_dir, "rf")
+			assert.is_true(ok, tostring(err))
+		end)
+	end)
+
+	describe("cell_marker config", function()
+		it("accepts a valid custom marker", function()
+			local notifications, config = setup_with_capture({ cell_marker = "# COMMAND ----------" })
+			assert.equals("# COMMAND ----------", config.cell_marker)
+			assert.equals("# COMMAND ----------", require("pyworks.core.cell_engine").get_marker())
+			assert.is_false(has_warning(notifications, "cell_marker"))
+		end)
+
+		it("warns and falls back to default on invalid markers", function()
+			local invalid_markers = { 123, false, {}, "", "   ", "# %%\n" }
+			for _, marker in ipairs(invalid_markers) do
+				local notifications, config = setup_with_capture({ cell_marker = marker })
+				assert.equals(
+					"# %%",
+					config.cell_marker,
+					"invalid marker " .. vim.inspect(marker) .. " must fall back to # %%"
+				)
+				assert.equals("# %%", require("pyworks.core.cell_engine").get_marker())
+				assert.is_true(
+					has_warning(notifications, "cell_marker"),
+					"expected a config warning for " .. vim.inspect(marker)
+				)
+			end
+		end)
+	end)
+
+	describe("cache config validation", function()
+		it("warns on non-numeric, non-positive, and non-finite TTLs without erroring", function()
+			local invalid_values = { "oops", 0, -5, math.huge, 0 / 0 }
+			for _, value in ipairs(invalid_values) do
+				local notifications = setup_with_capture({ cache = { kernel_list = value } })
+				assert.is_true(
+					has_warning(notifications, "cache%.kernel_list"),
+					"expected a config warning for " .. vim.inspect(value)
+				)
+			end
+		end)
+
+		it("ignores an invalid cache TTL so set/get still works", function()
+			local notifications = setup_with_capture({ cache = { kernel_list = "oops" } })
+			assert.is_true(has_warning(notifications, "cache%.kernel_list"))
+			local cache = require("pyworks.core.cache")
+			assert.has_no.errors(function()
+				cache.set("kernel_list_probe", "ok")
+			end)
+			assert.equals("ok", cache.get("kernel_list_probe"))
+		end)
+	end)
+
+	describe("list replacement", function()
+		it("replaces python.essentials wholesale (shorter and empty)", function()
+			local _, config = setup_with_capture({ python = { essentials = { "pynvim" } } })
+			assert.same({ "pynvim" }, config.python.essentials)
+
+			local _, empty_config = setup_with_capture({ python = { essentials = {} } })
+			assert.same({}, empty_config.python.essentials)
+
+			-- module-level python.configure has the same replace semantics
+			package.loaded["pyworks.languages.python"] = nil
+			local python = require("pyworks.languages.python")
+			python.configure({ essentials = { "only_pkg" } })
+			assert.same({ "only_pkg" }, python._get_config().essentials)
+			python.configure({ essentials = {} })
+			assert.same({}, python._get_config().essentials)
+		end)
+
+		it("replaces packages.custom_package_prefixes wholesale (shorter and empty)", function()
+			local _, config = setup_with_capture({ packages = { custom_package_prefixes = { "^only_" } } })
+			assert.same({ "^only_" }, config.packages.custom_package_prefixes)
+			local packages = require("pyworks.core.packages")
+			assert.is_false(packages.is_custom_package("my_thing", "python"))
+			assert.is_true(packages.is_custom_package("only_thing", "python"))
+
+			local _, empty_config = setup_with_capture({ packages = { custom_package_prefixes = {} } })
+			assert.same({}, empty_config.packages.custom_package_prefixes)
+		end)
+
+		it("packages.configure module-level replaces arrays", function()
+			package.loaded["pyworks.core.packages"] = nil
+			local packages = require("pyworks.core.packages")
+			packages.configure({ custom_package_prefixes = { "^only_" } })
+			assert.is_false(packages.is_custom_package("my_thing", "python"))
+			assert.is_true(packages.is_custom_package("only_thing", "python"))
+			packages.configure({ custom_package_prefixes = {} })
+			assert.is_false(packages.is_custom_package("only_thing", "python"))
 		end)
 	end)
 end)

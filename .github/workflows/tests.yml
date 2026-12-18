@@ -7,6 +7,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Run Tests
@@ -40,7 +43,20 @@ jobs:
       - name: Install Neovim (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install neovim
+          if [ "${{ matrix.neovim-version }}" = "stable" ]; then
+            NVIM_BASE_URL="https://github.com/neovim/neovim/releases/latest/download"
+          else
+            NVIM_BASE_URL="https://github.com/neovim/neovim/releases/download/nightly"
+          fi
+          case "$(uname -m)" in
+            arm64) NVIM_ARCH="arm64" ;;
+            x86_64) NVIM_ARCH="x86_64" ;;
+            *) echo "Unsupported macOS architecture: $(uname -m)" >&2; exit 1 ;;
+          esac
+          NVIM_DIR="nvim-macos-${NVIM_ARCH}"
+          curl -fsSL "${NVIM_BASE_URL}/${NVIM_DIR}.tar.gz" -o /tmp/nvim.tar.gz
+          tar xzf /tmp/nvim.tar.gz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/${NVIM_DIR}/bin" >> "$GITHUB_PATH"
 
       - name: Verify Neovim installation
         run: |
@@ -54,7 +70,9 @@ jobs:
 
       - name: Run tests
         run: |
-          ./run_tests.sh
+          set -o pipefail
+          mkdir -p test-results
+          ./run_tests.sh 2>&1 | tee test-results/tests.log
 
       - name: Upload test results
         if: always()
@@ -89,7 +107,7 @@ jobs:
 
       - name: Check formatting
         run: |
-          stylua --check lua/ tests/ plugin/ lint/
+          stylua --check lua/ tests/ plugin/ test/env/ lint/
 
       - name: Install Selene
         run: |
@@ -102,7 +120,7 @@ jobs:
 
       - name: Lint with Selene
         run: |
-          selene lua/ lint/
+          selene lua/ lint/ plugin/ test/env/
 
       - name: Run pyworks linter (advisory)
         # Custom AST linter (lint/). Advisory: reports findings without failing

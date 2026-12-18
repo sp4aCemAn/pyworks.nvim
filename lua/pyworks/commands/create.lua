@@ -4,6 +4,7 @@ local M = {}
 math.randomseed(vim.uv.hrtime())
 
 local cache = require("pyworks.core.cache")
+local cell_engine = require("pyworks.core.cell_engine")
 local error_handler = require("pyworks.core.error_handler")
 local jupytext = require("pyworks.notebook.jupytext")
 local notifications = require("pyworks.core.notifications")
@@ -120,7 +121,7 @@ vim.api.nvim_create_user_command("PyworksNewPython", function(opts)
 
 	-- Use the configured cell marker (default "# %%", or user-configured
 	-- e.g. "# COMMAND ----------" for Databricks workflows).
-	local marker = require("pyworks").get_config().cell_marker or "# %%"
+	local marker = cell_engine.get_marker()
 	local template = {
 		marker,
 		"import numpy as np",
@@ -230,33 +231,52 @@ local function open_and_verify_notebook(filename, language)
 	-- otherwise (AGENTS gotcha). Hold one guard across both edits and release
 	-- it always, even on the error path.
 	local target = vim.fn.bufnr(vim.fn.fnamemodify(filename, ":p"))
-	local release = recursion_guard.begin_reload(target >= 0 and target or nil)
-
-	local open_ok, open_err = pcall(vim.cmd, "edit " .. vim.fn.fnameescape(filename))
-	if not open_ok then
-		release()
-		vim.notify("Notebook created but failed to open: " .. (open_err or "unknown error"), vim.log.levels.WARN)
-		vim.notify("You can open it manually: " .. filename, vim.log.levels.INFO)
+	if not recursion_guard.can_reload(target >= 0 and target or nil) then
+		vim.notify("Notebook reload in progress; open it manually: " .. filename, vim.log.levels.WARN)
 		return true
 	end
 
-	-- Check if jupytext conversion worked (buffer should NOT start with '{')
-	local first_line = vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] or ""
-	if first_line:match("^%s*{") then
-		jupytext.configure_notebook_handler()
-		pcall(vim.cmd, "edit!")
-		local check_line = vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] or ""
-		if check_line:match("^%s*{") then
-			vim.notify("Notebook showing as JSON. Try :edit! to reload.", vim.log.levels.WARN)
+	local release = recursion_guard.begin_reload(target >= 0 and target or nil)
+	local ok, err = pcall(function()
+		local open_ok, open_err = pcall(vim.cmd, "edit " .. vim.fn.fnameescape(filename))
+		if not open_ok then
+			vim.notify("Notebook created but failed to open: " .. (open_err or "unknown error"), vim.log.levels.WARN)
+			vim.notify("You can open it manually: " .. filename, vim.log.levels.INFO)
+			return
+		end
+
+		-- Check if jupytext conversion worked (buffer should NOT start with '{')
+		local first_line = vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] or ""
+		if first_line:match("^%s*{") then
+			jupytext.configure_notebook_handler()
+			local retry_ok, retry_err = pcall(vim.cmd, "edit!")
+			if not retry_ok then
+				vim.notify(
+					"Notebook created but failed to reload: " .. (retry_err or "unknown error"),
+					vim.log.levels.WARN
+				)
+				vim.notify("You can open it manually: " .. filename, vim.log.levels.INFO)
+				return
+			end
+			local check_line = vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] or ""
+			if check_line:match("^%s*{") then
+				vim.notify("Notebook showing as JSON. Try :edit! to reload.", vim.log.levels.WARN)
+			else
+				ui.enter_first_cell({ insert_mode = false })
+			end
 		else
 			ui.enter_first_cell({ insert_mode = false })
 		end
-	else
-		ui.enter_first_cell({ insert_mode = false })
-	end
+		vim.notify("Created " .. language .. " notebook: " .. filename, vim.log.levels.INFO)
+	end)
 
+	-- Always release the guard, even on error
 	release()
-	vim.notify("Created " .. language .. " notebook: " .. filename, vim.log.levels.INFO)
+
+	if not ok then
+		vim.notify("Notebook created but failed to open: " .. tostring(err), vim.log.levels.WARN)
+		vim.notify("You can open it manually: " .. filename, vim.log.levels.INFO)
+	end
 	return true
 end
 

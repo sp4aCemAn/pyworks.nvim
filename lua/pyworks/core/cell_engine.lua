@@ -7,9 +7,22 @@ local config = {
 	cell_marker = "# %%",
 }
 
+local function is_valid_marker(marker)
+	return type(marker) == "string"
+		and marker ~= ""
+		and marker:match("%S") ~= nil
+		and not marker:find("\n", 1, true)
+		and not marker:find("\r", 1, true)
+end
+
 function M.configure(opts)
 	vim.validate({ opts = { opts, "table", true } })
-	config = vim.tbl_deep_extend("force", config, opts or {})
+	opts = opts or {}
+	-- Ignore invalid markers (keep the current/default marker) so the
+	-- pattern builders can never crash vim.pesc or match every line.
+	if is_valid_marker(opts.cell_marker) then
+		config.cell_marker = opts.cell_marker
+	end
 end
 
 function M.get_cell_pattern()
@@ -215,8 +228,12 @@ function M.toggle_cell_type()
 	if not cell or cell.marker_line <= 0 or not cell.marker_text then
 		return false
 	end
+	-- Canonical type and tag grammar live in cell_model (anchored
+	-- classification): titles containing "[markdown]" stay intact and [raw]
+	-- cells convert to markdown cleanly.
+	local cell_model = require("pyworks.core.cell_model")
 	local new_type = (cell.type == "markdown") and "code" or "markdown"
-	local new_line = require("pyworks.core.cell_model").make_marker_text(cell.marker_text, new_type)
+	local new_line = cell_model.make_marker_text(cell.marker_text, new_type)
 	vim.api.nvim_buf_set_lines(0, cell.marker_line - 1, cell.marker_line, false, { new_line })
 	return true
 end
