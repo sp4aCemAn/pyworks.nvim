@@ -81,6 +81,28 @@ local default_config = {
 -- Plugin configuration
 local config = {}
 
+local function is_valid_venv_name(value)
+	return type(value) == "string"
+		and value ~= ""
+		and value ~= "."
+		and value ~= ".."
+		and value:match("^%s*$") == nil
+		and not value:find("/", 1, true)
+		and not value:find("\\", 1, true)
+end
+
+local function is_valid_cell_marker(value)
+	return type(value) == "string"
+		and value ~= ""
+		and value:match("%S") ~= nil
+		and not value:find("\n", 1, true)
+		and not value:find("\r", 1, true)
+end
+
+local function is_valid_cache_ttl(value)
+	return type(value) == "number" and value == value and value > 0 and value < math.huge
+end
+
 -- Validate user config types (warns but doesn't crash)
 local function validate_config(user_opts)
 	if not user_opts or type(user_opts) ~= "table" then
@@ -103,6 +125,20 @@ local function validate_config(user_opts)
 		if user_opts.python.essentials ~= nil and type(user_opts.python.essentials) ~= "table" then
 			table.insert(warnings, "python.essentials should be a table/array")
 		end
+		if
+			user_opts.python.preferred_venv_name ~= nil
+			and not is_valid_venv_name(user_opts.python.preferred_venv_name)
+		then
+			table.insert(
+				warnings,
+				"python.preferred_venv_name should be a non-empty single path segment (not '.' or '..')"
+			)
+		end
+	end
+
+	-- Check cell_marker config
+	if user_opts.cell_marker ~= nil and not is_valid_cell_marker(user_opts.cell_marker) then
+		table.insert(warnings, "cell_marker should be a non-empty single-line string (not whitespace-only)")
 	end
 
 	-- Check notifications config
@@ -117,6 +153,8 @@ local function validate_config(user_opts)
 		for key, value in pairs(user_opts.cache) do
 			if type(value) ~= "number" then
 				table.insert(warnings, string.format("cache.%s should be number (seconds)", key))
+			elseif not is_valid_cache_ttl(value) then
+				table.insert(warnings, string.format("cache.%s should be a positive finite number (seconds)", key))
 			end
 		end
 	end
@@ -228,34 +266,12 @@ function M.configure_dependencies(opts)
 		jupytext_module.configure_notebook_handler()
 	end
 
-	-- Configure image.nvim with optimal settings
-	if not opts.skip_image then
-		local ok, image = pcall(require, "image")
-		if ok then
-			local backend = opts.image_backend or "kitty" -- Default to kitty
-			image.setup({
-				backend = backend,
-				integrations = {
-					markdown = {
-						enabled = true,
-						clear_in_insert_mode = false,
-						download_remote_images = true,
-						only_render_image_at_cursor = false,
-						filetypes = { "markdown", "vimwiki" },
-					},
-					html = { enabled = false },
-					css = { enabled = false },
-				},
-				max_width = 150,
-				max_height = 40,
-				max_height_window_percentage = math.huge,
-				max_width_window_percentage = math.huge,
-				window_overlap_clear_enabled = false,
-				window_overlap_clear_ft_ignore = { "cmp_menu", "cmp_docs", "" },
-				editor_only_render_when_focused = false,
-				tmux_show_only_in_active_window = false,
-			})
-		end
+	-- Configure image.nvim through dependencies (single owner for image setup:
+	-- idempotent and respects skip_image, lazy.nvim user config, and the
+	-- backend override). Guarded while the helper is being added in parallel.
+	local deps_ok, deps = pcall(require, "pyworks.dependencies")
+	if deps_ok and type(deps.configure_image) == "function" then
+		deps.configure_image(opts)
 	end
 end
 
@@ -267,6 +283,32 @@ function M.setup(opts)
 	if vim.g.pyworks_setup_complete then
 		return
 	end
+
+	-- Validate user config before merging (warns on type mismatches)
+	validate_config(opts)
+
+	-- Merge user configuration with defaults
+	config = vim.tbl_deep_extend("force", default_config, opts or {})
+
+	-- Normalize invalid values after warning: validate_config only warns, so
+	-- fall back to defaults here before any consumer sees the merged config.
+	if not is_valid_venv_name(config.python and config.python.preferred_venv_name) then
+		config.python.preferred_venv_name = default_config.python.preferred_venv_name
+	end
+	if not is_valid_cell_marker(config.cell_marker) then
+		config.cell_marker = default_config.cell_marker
+	end
+
+	-- Lists replace wholesale: vim.tbl_deep_extend replaces arrays on Neovim
+	-- >= 0.10 (no element-wise merge); keep the user's md_formatter argv verbatim.
+	if opts.notebooks and opts.notebooks.md_formatter then
+		config.notebooks.md_formatter = opts.notebooks.md_formatter
+	end
+
+	-- Scope utils path helpers (venv naming, project-root markers) to the
+	-- normalized config before any deferred dependency timer can run.
+	local utils = require("pyworks.utils")
+	utils.configure(config.python)
 
 	-- Set molten globals early so they are available before kernel init.
 	-- These must be set before MoltenInit reads them.
@@ -288,18 +330,6 @@ function M.setup(opts)
 	if not opts.skip_keymaps then
 		vim.keymap.set("n", "<leader>pi", "<cmd>PyworksSync<cr>", { desc = "Pyworks: Install missing packages" })
 		vim.keymap.set("n", "<leader>ps", "<cmd>PyworksStatus<cr>", { desc = "Pyworks: Show status" })
-	end
-
-	-- Validate user config before merging (warns on type mismatches)
-	validate_config(opts)
-
-	-- Merge user configuration with defaults
-	config = vim.tbl_deep_extend("force", default_config, opts or {})
-
-	-- Lists replace, never index-merge: tbl_deep_extend merges arrays
-	-- element-wise, so a user-supplied short list leaks the default tail.
-	if opts.notebooks and opts.notebooks.md_formatter then
-		config.notebooks.md_formatter = opts.notebooks.md_formatter
 	end
 
 	-- Configure core modules

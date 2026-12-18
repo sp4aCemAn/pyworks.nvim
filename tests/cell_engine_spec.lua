@@ -333,6 +333,72 @@ describe("cell_engine", function()
 			vim.api.nvim_buf_delete(bufnr, { force = true })
 		end)
 
+		it("toggle_cell_type preserves a code title containing [markdown]", function()
+			local bufnr = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_set_current_buf(bufnr)
+			vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
+				"# %% load [markdown] data",
+				"x = 1",
+			})
+			vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+			cell_engine.toggle_cell_type()
+			assert.equals("# %% [markdown] load [markdown] data", vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1])
+
+			cell_engine.toggle_cell_type()
+			assert.equals("# %% load [markdown] data", vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1])
+
+			vim.api.nvim_buf_delete(bufnr, { force = true })
+		end)
+
+		it("toggle_cell_type strips only the anchored markdown tag", function()
+			local bufnr = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_set_current_buf(bufnr)
+			vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
+				"# %% [markdown] keep [markdown] in title",
+				"# text",
+			})
+			vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+			cell_engine.toggle_cell_type()
+			assert.equals("# %% keep [markdown] in title", vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1])
+
+			vim.api.nvim_buf_delete(bufnr, { force = true })
+		end)
+
+		it("toggle_cell_type converts raw to markdown without duplicating the tag", function()
+			local bufnr = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_set_current_buf(bufnr)
+			vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
+				"# %% [raw] raw title",
+				"raw text",
+			})
+			vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+			cell_engine.toggle_cell_type()
+			assert.equals("# %% [markdown] raw title", vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1])
+
+			vim.api.nvim_buf_delete(bufnr, { force = true })
+		end)
+
+		it("toggle_cell_type preserves a custom marker", function()
+			cell_engine.configure({ cell_marker = "# COMMAND ----------" })
+			local bufnr = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_set_current_buf(bufnr)
+			vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
+				"# COMMAND ----------",
+				"x = 1",
+			})
+			vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+			cell_engine.toggle_cell_type()
+			assert.equals("# COMMAND ---------- [markdown]", vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1])
+			cell_engine.toggle_cell_type()
+			assert.equals("# COMMAND ----------", vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1])
+
+			vim.api.nvim_buf_delete(bufnr, { force = true })
+		end)
+
 		it("run_cell treats a blank-only cell as empty", function()
 			local bufnr = vim.api.nvim_create_buf(false, true)
 			vim.api.nvim_set_current_buf(bufnr)
@@ -858,6 +924,40 @@ describe("cell_engine", function()
 			assert.equals(4, cursor[1])
 
 			vim.api.nvim_buf_delete(bufnr, { force = true })
+		end)
+	end)
+
+	describe("cell_marker validation", function()
+		it("ignores invalid cell_marker values and keeps the current marker", function()
+			cell_engine.configure({ cell_marker = "# COMMAND ----------" })
+			local invalid_markers = { 123, false, {}, "", "   ", "# %%\n" }
+			for _, marker in ipairs(invalid_markers) do
+				assert.has_no.errors(function()
+					cell_engine.configure({ cell_marker = marker })
+				end)
+				assert.equals("# COMMAND ----------", cell_engine.get_marker())
+			end
+		end)
+
+		it("keeps the default marker when invalid is passed first", function()
+			local invalid_markers = { 123, false, {}, "", "   ", "# %%\n" }
+			for _, marker in ipairs(invalid_markers) do
+				cell_engine.configure({ cell_marker = marker })
+				assert.equals("# %%", cell_engine.get_marker())
+				assert.equals("^# %%", cell_engine.vim_search_pattern())
+			end
+		end)
+
+		it("validates the configure opts argument", function()
+			assert.has_error(function()
+				cell_engine.configure("not-a-table")
+			end)
+		end)
+
+		it("accepts a valid custom marker", function()
+			cell_engine.configure({ cell_marker = "# COMMAND ----------" })
+			assert.equals("# COMMAND ----------", cell_engine.get_marker())
+			assert.equals("^# COMMAND ----------", cell_engine.vim_search_pattern())
 		end)
 	end)
 end)

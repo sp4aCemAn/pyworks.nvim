@@ -180,23 +180,185 @@ describe("utils", function()
 	end)
 
 	describe("has_venv", function()
-		it("should return a boolean from has_venv", function()
-			local result = require("pyworks.utils").has_venv()
-			assert.is_boolean(result)
+		local saved_cwd
+		local saved_virtual_env
+		local saved_conda_prefix
+		local temp_dir
+
+		before_each(function()
+			saved_cwd = vim.fn.getcwd()
+			saved_virtual_env = vim.env.VIRTUAL_ENV
+			saved_conda_prefix = vim.env.CONDA_PREFIX
+			temp_dir = vim.fn.tempname()
+			vim.fn.mkdir(temp_dir, "p")
+			vim.fn.chdir(temp_dir)
+			vim.env.VIRTUAL_ENV = nil
+			vim.env.CONDA_PREFIX = nil
+			-- configure() clears the path cache so has_venv resolves from cwd
+			utils.configure({ preferred_venv_name = ".venv" })
 		end)
 
-		it("should return false when .venv does not exist", function()
-			local temp_dir = vim.fn.tempname()
-			vim.fn.mkdir(temp_dir, "p")
-			local test_file = temp_dir .. "/test.py"
+		after_each(function()
+			vim.fn.chdir(saved_cwd)
+			vim.env.VIRTUAL_ENV = saved_virtual_env
+			vim.env.CONDA_PREFIX = saved_conda_prefix
+			utils.configure({ preferred_venv_name = ".venv" })
+			vim.fn.delete(temp_dir, "rf")
+		end)
+
+		it("should return false without a venv and true after it exists", function()
+			assert.is_false(utils.has_venv())
+			vim.fn.mkdir(temp_dir .. "/.venv", "p")
+			assert.is_true(utils.has_venv())
+		end)
+	end)
+
+	describe("preferred_venv_name", function()
+		local saved_cwd
+		local saved_virtual_env
+		local saved_conda_prefix
+		local saved_utils_module
+		local saved_python_module
+		local saved_host_prog
+		local temp_dirs
+		local fresh_utils
+
+		local function make_temp_dir()
+			local dir = vim.fn.tempname()
+			vim.fn.mkdir(dir, "p")
+			table.insert(temp_dirs, dir)
+			return dir
+		end
+
+		before_each(function()
+			saved_cwd = vim.fn.getcwd()
+			saved_virtual_env = vim.env.VIRTUAL_ENV
+			saved_conda_prefix = vim.env.CONDA_PREFIX
+			saved_utils_module = package.loaded["pyworks.utils"]
+			saved_python_module = package.loaded["pyworks.languages.python"]
+			saved_host_prog = vim.g.python3_host_prog
+			temp_dirs = {}
+			vim.env.VIRTUAL_ENV = nil
+			vim.env.CONDA_PREFIX = nil
+			package.loaded["pyworks.utils"] = nil
+			package.loaded["pyworks.languages.python"] = nil
+			fresh_utils = require("pyworks.utils")
+		end)
+
+		after_each(function()
+			vim.fn.chdir(saved_cwd)
+			vim.env.VIRTUAL_ENV = saved_virtual_env
+			vim.env.CONDA_PREFIX = saved_conda_prefix
+			vim.g.python3_host_prog = saved_host_prog
+			package.loaded["pyworks.utils"] = saved_utils_module
+			package.loaded["pyworks.languages.python"] = saved_python_module
+			for _, dir in ipairs(temp_dirs) do
+				vim.fn.delete(dir, "rf")
+			end
+		end)
+
+		it("resolves the configured name first, then legacy .venv", function()
+			local project = make_temp_dir()
+			vim.fn.writefile({ "" }, project .. "/pyproject.toml")
+			vim.fn.mkdir(project .. "/.venv", "p")
+			vim.fn.mkdir(project .. "/.customvenv", "p")
+			local test_file = project .. "/test.py"
 			vim.fn.writefile({ "" }, test_file)
 
-			-- Test by checking the directory directly
-			local venv_path = temp_dir .. "/.venv"
-			local exists = vim.fn.isdirectory(venv_path) == 1
+			fresh_utils.configure({ preferred_venv_name = ".customvenv" })
+			local project_dir, venv_path = fresh_utils.get_project_paths(test_file)
+			assert.equals(project, project_dir)
+			assert.equals(project .. "/.customvenv", venv_path)
 
-			assert.is_false(exists)
-			vim.fn.delete(temp_dir, "rf")
+			-- Legacy fallback when the configured name does not exist.
+			local legacy_project = make_temp_dir()
+			vim.fn.writefile({ "" }, legacy_project .. "/pyproject.toml")
+			vim.fn.mkdir(legacy_project .. "/.venv", "p")
+			local legacy_file = legacy_project .. "/test.py"
+			vim.fn.writefile({ "" }, legacy_file)
+
+			local legacy_project_dir, legacy_venv_path = fresh_utils.get_project_paths(legacy_file)
+			assert.equals(legacy_project, legacy_project_dir)
+			assert.equals(legacy_project .. "/.venv", legacy_venv_path)
+		end)
+
+		it("uses the configured name for the nonexistent-file fallback", function()
+			local project = make_temp_dir()
+			vim.fn.chdir(project)
+			local cwd = vim.fn.getcwd()
+			fresh_utils.configure({ preferred_venv_name = ".customvenv" })
+
+			local project_dir, venv_path = fresh_utils.get_project_paths("/nonexistent/path/file.py")
+			assert.equals(cwd, project_dir)
+			assert.equals(cwd .. "/.customvenv", venv_path)
+		end)
+
+		it("find_project_root recognizes configured and legacy markers", function()
+			local configured_project = make_temp_dir()
+			vim.fn.mkdir(configured_project .. "/nested/deep", "p")
+			vim.fn.mkdir(configured_project .. "/.customvenv", "p")
+
+			local legacy_project = make_temp_dir()
+			vim.fn.mkdir(legacy_project .. "/nested/deep", "p")
+			vim.fn.mkdir(legacy_project .. "/.venv", "p")
+
+			fresh_utils.configure({ preferred_venv_name = ".customvenv" })
+			assert.equals(configured_project, fresh_utils.find_project_root(configured_project .. "/nested/deep"))
+			assert.equals(legacy_project, fresh_utils.find_project_root(legacy_project .. "/nested/deep"))
+		end)
+
+		it("clears cached paths when reconfigured", function()
+			local project = make_temp_dir()
+			vim.fn.writefile({ "" }, project .. "/pyproject.toml")
+			vim.fn.mkdir(project .. "/.first", "p")
+			vim.fn.mkdir(project .. "/.second", "p")
+			local test_file = project .. "/test.py"
+			vim.fn.writefile({ "" }, test_file)
+
+			fresh_utils.configure({ preferred_venv_name = ".first" })
+			local _, first_venv = fresh_utils.get_project_paths(test_file)
+			assert.equals(project .. "/.first", first_venv)
+
+			fresh_utils.configure({ preferred_venv_name = ".second" })
+			local _, second_venv = fresh_utils.get_project_paths(test_file)
+			assert.equals(project .. "/.second", second_venv)
+		end)
+
+		it("ignores invalid names and validates the opts argument", function()
+			local invalid_names = { "", "   ", "a/b", "a\\b", ".", "..", 123, false, {} }
+			for _, name in ipairs(invalid_names) do
+				assert.has_no.errors(function()
+					fresh_utils.configure({ preferred_venv_name = name })
+				end)
+			end
+			assert.has_error(function()
+				fresh_utils.configure("not-a-table")
+			end)
+
+			local project = make_temp_dir()
+			vim.fn.chdir(project)
+			local cwd = vim.fn.getcwd()
+			local project_dir, venv_path = fresh_utils.get_project_paths("/nonexistent/path/file.py")
+			assert.equals(cwd, project_dir)
+			assert.equals(cwd .. "/.venv", venv_path)
+		end)
+
+		it("setup_python_host uses the configured venv", function()
+			local project = make_temp_dir()
+			vim.fn.writefile({ "" }, project .. "/pyproject.toml")
+			vim.fn.mkdir(project .. "/.customvenv/bin", "p")
+			local python_bin = project .. "/.customvenv/bin/python3"
+			vim.fn.writefile({ "#!/bin/sh\nexit 0\n" }, python_bin)
+			vim.uv.fs_chmod(python_bin, 493) -- 0755
+			local test_file = project .. "/test.py"
+			vim.fn.writefile({ "" }, test_file)
+
+			fresh_utils.configure({ preferred_venv_name = ".customvenv" })
+			vim.g.python3_host_prog = nil
+			local python = require("pyworks.languages.python")
+			python.setup_python_host(test_file)
+
+			assert.equals(python_bin, vim.g.python3_host_prog)
 		end)
 	end)
 
@@ -393,32 +555,83 @@ describe("utils", function()
 	end)
 
 	describe("check_python_import security", function()
-		local utils
+		local utils_mod
+		local original_module
+		local original_host_prog
 
 		before_each(function()
+			original_module = package.loaded["pyworks.utils"]
 			package.loaded["pyworks.utils"] = nil
-			utils = require("pyworks.utils")
+			utils_mod = require("pyworks.utils")
+			original_host_prog = vim.g.python3_host_prog
+			vim.g.python3_host_prog = "/fake/python3"
 		end)
 
-		it("should reject module names with semicolons", function()
-			local result = utils.check_python_import("os; import subprocess")
+		after_each(function()
+			vim.g.python3_host_prog = original_host_prog
+			package.loaded["pyworks.utils"] = original_module
+		end)
+
+		it("should reject module names with semicolons without invoking system", function()
+			local calls = 0
+			utils_mod.system_with_timeout = function()
+				calls = calls + 1
+				return true, "", 0
+			end
+			local result = utils_mod.check_python_import("os; import subprocess")
 			assert.is_false(result)
+			assert.equals(0, calls)
 		end)
 
-		it("should reject module names with spaces", function()
-			local result = utils.check_python_import("os import sys")
+		it("should reject module names with spaces without invoking system", function()
+			local calls = 0
+			utils_mod.system_with_timeout = function()
+				calls = calls + 1
+				return true, "", 0
+			end
+			local result = utils_mod.check_python_import("os import sys")
 			assert.is_false(result)
+			assert.equals(0, calls)
 		end)
 
-		it("should reject nil module name", function()
-			local result = utils.check_python_import(nil)
+		it("should reject nil module name without invoking system", function()
+			local calls = 0
+			utils_mod.system_with_timeout = function()
+				calls = calls + 1
+				return true, "", 0
+			end
+			local result = utils_mod.check_python_import(nil)
 			assert.is_false(result)
+			assert.equals(0, calls)
 		end)
 
-		it("should accept valid dotted module names pattern", function()
-			assert.is_truthy(("numpy"):match("^[%w_%.]+$"))
-			assert.is_truthy(("jupyter_client"):match("^[%w_%.]+$"))
-			assert.is_truthy(("PIL.Image"):match("^[%w_%.]+$"))
+		it("should accept valid dotted module names with expected argv", function()
+			local calls = {}
+			utils_mod.system_with_timeout = function(cmd, timeout)
+				table.insert(calls, { cmd = cmd, timeout = timeout })
+				return true, "", 0
+			end
+
+			assert.is_true(utils_mod.check_python_import("numpy"))
+			assert.is_true(utils_mod.check_python_import("jupyter_client"))
+			assert.is_true(utils_mod.check_python_import("PIL.Image"))
+			assert.equals(3, #calls)
+			for _, call in ipairs(calls) do
+				assert.equals(30000, call.timeout)
+				assert.equals("/fake/python3", call.cmd[1])
+				assert.equals("-c", call.cmd[2])
+				assert.equals(3, #call.cmd)
+			end
+			assert.equals("import numpy", calls[1].cmd[3])
+			assert.equals("import jupyter_client", calls[2].cmd[3])
+			assert.equals("import PIL.Image", calls[3].cmd[3])
+		end)
+
+		it("should return false when the system probe fails", function()
+			utils_mod.system_with_timeout = function()
+				return false, "ImportError", 1
+			end
+			assert.is_false(utils_mod.check_python_import("numpy"))
 		end)
 	end)
 
