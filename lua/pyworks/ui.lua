@@ -275,6 +275,9 @@ function M.setup_buffer(opts)
 						end
 						if vim.api.nvim_buf_is_valid(bufnr) then
 							M.number_cells()
+							pcall(function()
+								require("pyworks.notebook.presentation").render(bufnr)
+							end)
 						end
 					end)
 				)
@@ -304,6 +307,12 @@ function M.setup_buffer(opts)
 	if opts.enable_cell_folding then
 		M.setup_cell_folding()
 	end
+
+	-- Inline figure presentation triggers (VimResized/WinScrolled/cleanup).
+	-- The existing TextChanged debounce above calls presentation.render too.
+	pcall(function()
+		require("pyworks.notebook.presentation").setup_buffer(vim.api.nvim_get_current_buf())
+	end)
 
 	-- Note: We don't override syntax highlighting for # %% markers
 	-- since # is a comment character and will use the colorscheme's comment color

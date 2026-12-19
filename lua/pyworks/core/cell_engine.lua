@@ -286,6 +286,14 @@ function M.run_cell(opts)
 		return false
 	end
 
+	local cell = require("pyworks.core.cell_model").cell_at(bufnr, start_line)
+	if cell then
+		pcall(function()
+			require("pyworks.core.output_model").plant_cell(bufnr, cell)
+			require("pyworks.notebook.presentation").setup_buffer(bufnr)
+		end)
+	end
+
 	local cell_num = ui.get_current_cell_number()
 	ui.mark_cell_executed(cell_num)
 
