@@ -24,6 +24,7 @@ describe("diagnostics", function()
 			diagnostics = package.loaded["pyworks.diagnostics"],
 			utils = package.loaded["pyworks.utils"],
 			pyworks = package.loaded["pyworks"],
+			capability = package.loaded["pyworks.image.capability"],
 			notify = vim.notify,
 			isdirectory = vim.fn.isdirectory,
 			executable = vim.fn.executable,
@@ -77,13 +78,31 @@ describe("diagnostics", function()
 
 		package.loaded["pyworks.diagnostics"] = nil
 		diagnostics = require("pyworks.diagnostics")
+
+		-- Deterministic capability state: reset anything left by an earlier
+		-- test and pin matplotlib so ensure_matplotlib_probe never schedules a
+		-- stray async probe callback.
+		local cap_ok, capability = pcall(require, "pyworks.image.capability")
+		if cap_ok and type(capability) == "table" then
+			if type(capability._reset_matplotlib_probe) == "function" then
+				capability._reset_matplotlib_probe()
+			end
+			if type(capability._set_matplotlib_state) == "function" then
+				capability._set_matplotlib_state({ status = "no_venv", detail = "test stub" })
+			end
+		end
 	end)
 
 	after_each(function()
 		cleanup_diag_buffers()
+		local cap_ok, capability = pcall(require, "pyworks.image.capability")
+		if cap_ok and type(capability) == "table" and type(capability._reset_matplotlib_probe) == "function" then
+			capability._reset_matplotlib_probe()
+		end
 		package.loaded["pyworks.diagnostics"] = saved.diagnostics
 		package.loaded["pyworks.utils"] = saved.utils
 		package.loaded["pyworks"] = saved.pyworks
+		package.loaded["pyworks.image.capability"] = saved.capability
 		vim.notify = saved.notify
 		vim.fn.isdirectory = saved.isdirectory
 		vim.fn.executable = saved.executable
@@ -189,5 +208,42 @@ describe("diagnostics", function()
 		assert.is_truthy(content:match("Capability reason: tmux: allow%-passthrough off"))
 		assert.is_truthy(content:match("Capability fix: set %-g allow%-passthrough on"))
 		assert.is_truthy(content:match("Matplotlib in project venv: installed"))
+	end)
+
+	it("survives a capability module missing headline/format_matplotlib hooks", function()
+		local saved_cap = package.loaded["pyworks.image.capability"]
+		package.loaded["pyworks.image.capability"] = {
+			ensure_matplotlib_probe = function() end,
+			get = function()
+				return {
+					level = "degraded",
+					backend = "kitty",
+					terminal = "ghostty",
+					multiplexer = "tmux",
+					reason = "tmux: allow-passthrough off",
+					fixes = { "set -g allow-passthrough on" },
+					matplotlib = { status = "missing" },
+					surfaces = {
+						text = { configured = "inline", resolved = "inline", reason = "default" },
+					},
+				}
+			end,
+		}
+		local ok, err = pcall(diagnostics.run_diagnostics)
+		assert.is_true(ok, tostring(err))
+		local content = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+		assert.is_truthy(
+			content:match("Image capability: degraded %(backend=kitty, terminal=ghostty, multiplexer=tmux%)")
+		)
+		assert.is_truthy(content:match("Matplotlib in project venv: MISSING"))
+		assert.is_truthy(content:match("output%.surfaces%.text: configured=inline resolved=inline %(default%)"))
+
+		-- A capability module with no get() at all is reported unavailable.
+		package.loaded["pyworks.image.capability"] = {}
+		local ok2, err2 = pcall(diagnostics.run_diagnostics)
+		package.loaded["pyworks.image.capability"] = saved_cap
+		assert.is_true(ok2, tostring(err2))
+		local content2 = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+		assert.is_truthy(content2:match("Capability report unavailable"))
 	end)
 end)

@@ -86,11 +86,15 @@ synchronously first (test/env/run_scenarios.lua) — that call is idempotent
 All user commands (`PyworksSetup/Sync/Status/Add/Remove/List/Diagnostics/
 Help`, the cell-op commands, `PyworksDebugExtmarks`, `PyworksOutputDebug`,
 `PyworksCapabilities`, create/format commands) register inside `setup()` —
-requiring the modules no longer has registration side effects.
-`PyworksReloadNotebook` is the exception: it lives in `plugin/pyworks.lua`
-next to the notebook reload implementation. `tests/integration_spec.lua`
-asserts the full expected command list (sourcing the plugin loader for that
-one command) — update it with any command addition.
+requiring the modules no longer registers user commands. Requiring some
+modules still creates their own augroups/autocmds at load: `ui.lua` creates
+the `PyworksCellHighlights` augroup plus `ColorScheme`/`OptionSet background`
+autocmds that re-apply `setup_cell_highlights()` (and `keymaps.lua` creates
+its run-all cleanup augroup). `PyworksReloadNotebook` is the exception: it
+lives in `plugin/pyworks.lua` next to the notebook reload implementation.
+`tests/integration_spec.lua` asserts the full expected command list (sourcing
+the plugin loader for that one command) — update it with any command
+addition.
 
 ## Invariants
 
@@ -110,7 +114,7 @@ one command) — update it with any command addition.
 ## Covered by
 
 - `tests/init_spec.lua` (schema defaults/validation/fallbacks, legacy
-  migration, F10 merged-config spy regression, command registry), 
+  migration, F10 merged-config spy regression, command registry),
   `tests/integration_spec.lua` (command registry incl. `PyworksCapabilities`,
   double-setup, config merge), `tests/capabilities_spec.lua`,
   `tests/output_surface_spec.lua`, `./test/container.sh scenarios` (autocmds
