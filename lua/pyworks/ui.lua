@@ -10,21 +10,193 @@ local function get_cell_pattern()
 	return require("pyworks.core.cell_engine").get_cell_pattern()
 end
 
--- Setup cell highlighting with custom highlights
--- Auto-detects light/dark mode and uses appropriate Kanagawa colors
-function M.setup_cell_highlights()
-	-- Detect if background is light or dark
-	local is_light = vim.o.background == "light"
+-- Cell header states and canonical highlight groups (Slice 2, proposal §2.8).
+-- `number_cells` performs an O(1) state -> group lookup; every nvim_set_hl /
+-- nvim_get_hl call lives in the single owner `setup_cell_highlights()`.
+local CELL_STATES = {
+	"idle",
+	"queued",
+	"running",
+	"success",
+	"error",
+	"timeout",
+	"interrupted",
+	"stale",
+	"partial",
+}
 
-	if is_light then
-		-- Kanagawa light mode colors: darker colors for visibility on light background
-		vim.api.nvim_set_hl(0, "PyworksCellNumberUnrun", { fg = "#2222DD", bold = true })
-		vim.api.nvim_set_hl(0, "PyworksCellNumberExecuted", { fg = "#121704", bold = true })
+local STATE_HIGHLIGHTS = {}
+local DEFAULT_LINKS = {
+	idle = "Comment",
+	queued = "DiagnosticInfo",
+	running = "DiagnosticInfo",
+	success = "DiagnosticOk",
+	error = "DiagnosticError",
+	timeout = "DiagnosticWarn",
+	interrupted = "DiagnosticWarn",
+	stale = "Comment",
+	partial = "DiagnosticWarn",
+}
+for _, state in ipairs(CELL_STATES) do
+	STATE_HIGHLIGHTS[state] = "PyworksCellHeader" .. state:sub(1, 1):upper() .. state:sub(2)
+end
+M.STATE_HIGHLIGHTS = STATE_HIGHLIGHTS
+
+local function hex_to_number(hex)
+	return tonumber(hex:sub(2), 16)
+end
+
+local function legacy_fallback_attrs(state)
+	local is_light = vim.o.background == "light"
+	local hex
+	if state == "success" then
+		hex = is_light and "#121704" or "#00AA00"
 	else
-		-- Kanagawa dark mode colors: lighter colors for visibility on dark background
-		vim.api.nvim_set_hl(0, "PyworksCellNumberUnrun", { fg = "#FF0000", bold = true })
-		vim.api.nvim_set_hl(0, "PyworksCellNumberExecuted", { fg = "#00AA00", bold = true })
+		hex = is_light and "#2222DD" or "#FF0000"
 	end
+	return { fg = hex_to_number(hex) }
+end
+
+local function default_state_attrs(state)
+	local target = DEFAULT_LINKS[state]
+	if target then
+		local probe = vim.api.nvim_get_hl(0, { name = target, link = true })
+		if type(probe) == "table" and next(probe) ~= nil then
+			local attrs = vim.api.nvim_get_hl(0, { name = target, link = false })
+			if type(attrs) == "table" and next(attrs) ~= nil and attrs.link == nil then
+				return attrs
+			end
+		end
+	end
+	-- Target colorscheme group undefined -> legacy background-dependent hex.
+	return legacy_fallback_attrs(state)
+end
+
+local function user_value_attrs(value)
+	if type(value) == "string" then
+		return { fg = hex_to_number(value) }
+	end
+	if type(value) ~= "table" then
+		return nil
+	end
+	if value.link ~= nil then
+		return { link = value.link }
+	end
+	local attrs = {}
+	for key, attr in pairs(value) do
+		if key == "fg" or key == "bg" then
+			attrs[key] = type(attr) == "string" and hex_to_number(attr) or attr
+		elseif key == "bold" or key == "italic" or key == "underline" then
+			if attr == true then
+				attrs[key] = true
+			end
+		end
+	end
+	return attrs
+end
+
+local function cell_header_config()
+	local bold = true
+	local colors = {}
+	local ok, pyworks = pcall(require, "pyworks")
+	if ok and type(pyworks) == "table" and type(pyworks.get_config) == "function" then
+		local cok, cfg = pcall(pyworks.get_config)
+		if cok and type(cfg) == "table" and type(cfg.ui) == "table" and type(cfg.ui.cell_header) == "table" then
+			local header = cfg.ui.cell_header
+			if type(header.bold) == "boolean" then
+				bold = header.bold
+			end
+			if type(header.colors) == "table" then
+				colors = header.colors
+			end
+		end
+	end
+	return { bold = bold, colors = colors }
+end
+
+local function build_state_attrs(state, value, bold_global)
+	local attrs
+	local explicit_bold = false
+	if value ~= nil then
+		attrs = user_value_attrs(value)
+		if type(value) == "table" then
+			explicit_bold = value.bold ~= nil
+		end
+	end
+	if attrs == nil then
+		attrs = default_state_attrs(state)
+	end
+	if attrs.link ~= nil then
+		return { link = attrs.link }
+	end
+	if not explicit_bold then
+		if bold_global then
+			attrs.bold = true
+		else
+			attrs.bold = nil
+		end
+	end
+	if attrs.bold == false then
+		attrs.bold = nil
+	end
+	return attrs
+end
+
+-- Resolve + apply cell header highlight groups from the merged config.
+-- Single owner: called from setup(), ColorScheme and OptionSet background
+-- (never per cell in number_cells()).
+function M.setup_cell_highlights()
+	vim.validate({})
+	local cfg = cell_header_config()
+	local resolved = {}
+	for _, state in ipairs(CELL_STATES) do
+		local attrs = build_state_attrs(state, cfg.colors[state], cfg.bold)
+		vim.api.nvim_set_hl(0, STATE_HIGHLIGHTS[state], attrs)
+		resolved[state] = attrs
+	end
+	local function legacy_attrs(canonical)
+		local attrs = vim.api.nvim_get_hl(0, { name = canonical, link = false })
+		if type(attrs) == "table" and next(attrs) ~= nil and attrs.link == nil then
+			return attrs
+		end
+		local raw = vim.api.nvim_get_hl(0, { name = canonical, link = true })
+		if type(raw) == "table" and raw.link then
+			return { link = raw.link }
+		end
+		return {}
+	end
+	-- Legacy aliases preserved as attribute copies of Idle / Success (Ok).
+	local idle_attrs = legacy_attrs(STATE_HIGHLIGHTS.idle)
+	local success_attrs = legacy_attrs(STATE_HIGHLIGHTS.success)
+	vim.api.nvim_set_hl(0, "PyworksCellNumberUnrun", idle_attrs)
+	vim.api.nvim_set_hl(0, "PyworksCellNumberExecuted", success_attrs)
+	-- Historical name used in proposal §4.2 migration notes.
+	vim.api.nvim_set_hl(0, "PyworksCellHeaderOk", vim.deepcopy(success_attrs))
+	return resolved
+end
+
+local header_highlight_group = vim.api.nvim_create_augroup("PyworksCellHighlights", { clear = true })
+vim.api.nvim_create_autocmd("ColorScheme", {
+	group = header_highlight_group,
+	desc = "Pyworks: re-apply configurable cell header highlights on ColorScheme",
+	callback = function()
+		M.setup_cell_highlights()
+	end,
+})
+vim.api.nvim_create_autocmd("OptionSet", {
+	group = header_highlight_group,
+	pattern = "background",
+	desc = "Pyworks: re-apply cell header highlights when background changes",
+	callback = function()
+		M.setup_cell_highlights()
+	end,
+})
+
+-- O(1) state -> highlight group lookup for cell headers (Slice 3 uses the
+-- full state set; today number_cells maps executed/unrun to success/idle).
+function M.cell_header_group(state)
+	vim.validate({ state = { state, "string" } })
+	return STATE_HIGHLIGHTS[state] or STATE_HIGHLIGHTS.idle
 end
 
 -- Track executed cells per buffer
@@ -94,10 +266,12 @@ function M.number_cells()
 	local executed = M.executed_cells[bufnr] or {}
 
 	for _, cell in ipairs(require("pyworks.core.cell_model").markers(bufnr)) do
-		local cell_type = cell.type == "markdown" and "markdown" or "code"
+		local cell_type = (cell.type == "markdown" or cell.type == "raw") and cell.type or "code"
 
-		-- Use green if executed, red if not
-		local hl_group = executed[cell.index] and "PyworksCellNumberExecuted" or "PyworksCellNumberUnrun"
+		-- O(1) state -> group lookup (no per-cell nvim_set_hl/nvim_get_hl).
+		-- Header text state machine is unchanged until Slice 3.
+		local state = executed[cell.index] and "success" or "idle"
+		local hl_group = STATE_HIGHLIGHTS[state]
 		local virt_text = { { string.format(" [Cell %d: %s]", cell.index, cell_type), hl_group } }
 
 		vim.api.nvim_buf_set_extmark(bufnr, cell_numbers_ns, cell.marker_line - 1, 0, {
@@ -242,8 +416,8 @@ function M.setup_buffer(opts)
 	vim.validate({ opts = { opts, "table", true } })
 	opts = opts or {}
 
-	-- Setup highlights
-	M.setup_cell_highlights()
+	-- Highlights are owned by setup() + ColorScheme/OptionSet background;
+	-- never overwrite them unconditionally per FileType.
 
 	-- Setup cell numbering if enabled
 	if opts.show_cell_numbers ~= false then

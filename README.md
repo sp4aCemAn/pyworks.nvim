@@ -54,7 +54,14 @@ Pyworks automatically:
 
 For inline plot/image display:
 - **Kitty terminal** (recommended) - `brew install --cask kitty`
-- **Ghostty terminal** (alternative) - Supports Kitty graphics protocol
+- **Ghostty** or **WezTerm** (alternative) - Support the Kitty graphics protocol
+- **tmux** requires `set -g allow-passthrough on` (and `set -g focus-events on`
+  for event-driven hiding). Pyworks repairs a container-stripped `TMUX`/`TMUX_PANE`
+  automatically and reports the exact tmux fixes.
+- **ImageMagick** (`magick`) is required by image.nvim's default processor.
+- Unsupported terminals (e.g. iTerm2) are reported honestly by
+  `:PyworksCapabilities` / `:checkhealth pyworks` with exact fixes; figures
+  fall back to placeholders while artifact actions still work.
 
 ## Quick Start
 
@@ -203,7 +210,9 @@ For `skip_keymaps` users who prefer command-based workflows:
 | ------------------------ | ----------------------------------------------- |
 | `:PyworksSetup`          | Create venv and install essential packages      |
 | `:PyworksStatus`         | Show package status (imports/installed/missing) |
-| `:PyworksDiagnostics`    | Run diagnostics (environment, plugins, cache)   |
+| `:PyworksDiagnostics`    | Run diagnostics (environment, plugins, capability, cache) |
+| `:PyworksCapabilities [json]` | Report graph/image capability verdict + exact fixes |
+| `:PyworksOutputDebug [json]` | Dump output placement/tmux visibility diagnostics |
 | `:PyworksHelp`           | Show all commands and keymaps                   |
 | `:PyworksReloadNotebook` | Reload notebook (useful after session restore)  |
 
@@ -272,16 +281,62 @@ require("pyworks").setup({
                                 -- (code cells stay expanded)
   },
 
-  -- Auto-detection
-  auto_detect = true,  -- Automatically detect and setup on file open
-
   -- Image rendering (for inline plots)
-  image_backend = "kitty",  -- "kitty" or "ueberzug"
+  image = {
+    enabled = true,
+    backend = "auto",                  -- "auto"|"kitty"|"sixel"|"ueberzug"|"none"
+    overlap_clear = true,              -- window_overlap_clear_enabled
+    tmux_active_window_only = true,    -- tmux_show_only_in_active_window
+    tmux_poll_ms = 500,                -- visibility fallback when focus-events is off
+    tmux_toolbox_repair = "auto",      -- derive stripped TMUX/TMUX_PANE in containers
+    max_width = 150,
+    max_height = 40,
+  },
 
-  -- Skip auto-configuration of specific features (all default to false)
-  skip_molten = false,    -- Skip Molten configuration
+  -- Output surfaces (per-kind; inline is a first-class option)
+  output = {
+    surfaces = {
+      text = "inline",                 -- "inline"|"float"|"split"|"none" (Molten era: inline)
+      error = "float",                 -- "inline"|"float"|"split"|"notify"|"none"
+      image = "inline",                -- "inline"|"placeholder"|"float"|"split"|"none"
+    },
+    inline = { mode = "reserve", max_text_lines = 500, max_height = 30,
+               max_height_pct = 60, max_width = 0, min_height = 4,
+               max_figures = 3, caption = true },
+    float = { enabled = true, focus = "manual", auto_close = true, wrap = true,
+              border = "rounded", width = 80, max_width_pct = 90,
+              max_height = 20, max_height_pct = 50,
+              error = { mode = "on-error", history = true },
+              text = { auto_open = "off" }, image = { auto_open = "off" } },
+    panel = { enabled = false, kind = "split", position = "right", size = 60,
+              auto_open = "never", focus = false, figures = "thumbnails",
+              wrap = true, border = "rounded", width = 80, max_width_pct = 90,
+              max_height = 20, max_height_pct = 50 },
+    artifacts = { enabled = true, dir = nil, keep_history = false },
+    stale_on_edit = true,
+  },
+
+  execution = {
+    transport = "auto",                -- "auto"|"molten"|"none"
+    cell_timeout_ms = 30000,
+    on_timeout = "continue",           -- "continue"|"interrupt"
+    abort_run_all_on_repeat = true,
+    auto_init = true,
+    ready_hook = "pandas_width",
+    poll_interval_ms = 100,
+  },
+
+  ui = {
+    cell_header = {
+      bold = true,
+      -- colors.<state> = nil | "#RRGGBB" | { fg, bg, bold, italic, underline }
+      --                   | { link = "HighlightGroup" }
+      colors = {},
+    },
+  },
+
+  -- Skip auto-configuration of specific features
   skip_jupytext = false,  -- Skip jupytext setup (set true if using jupytext.nvim)
-  skip_image = false,     -- Skip image.nvim configuration
   skip_keymaps = false,   -- Skip keymap setup (define your own)
 })
 ```
@@ -343,12 +398,21 @@ plugin/pyworks.lua          Entry point: autocmds (FileType, BufWinEnter, Sessio
       │   ├── detector.lua       File routing, kernel auto-init
       │   ├── error_handler.lua  Protected calls, filepath validation
       │   ├── notifications.lua  Deduped user notifications
+      │   ├── output_model.lua   Per-cell status/output/figure model
+      │   ├── output_surface.lua Pure per-kind surface resolver
       │   ├── packages.lua       Import scanning, missing package detection
       │   ├── recursion_guard.lua  Prevents reload loops
       │   └── state.lua          Persistent state (JSON on disk)
+      ├── image/
+      │   ├── capability.lua     Capability verdict + fixes, matplotlib probe
+      │   ├── backend.lua        Single-owner image.nvim setup wrapper
+      │   └── visibility.lua     Hide/show policy, tmux capture/repair
       ├── languages/
       │   └── python.lua     Venv management, pip/uv commands, package ops
       ├── notebook/
+      │   ├── inline_figure.lua  Reserved inline figure blocks
+      │   ├── presentation.lua   Presentation composition root/resolver wiring
+      │   ├── output_debug.lua   :PyworksOutputDebug inspector
       │   ├── jupytext.lua       .ipynb read/write via jupytext CLI
       │   ├── lsp.lua            Notebook-aware LSP diagnostics (silence/detach)
       │   ├── md_view.lua        Inline markdown concealment (matchadd ranges)
@@ -362,9 +426,11 @@ plugin/pyworks.lua          Entry point: autocmds (FileType, BufWinEnter, Sessio
 
 1. `plugin/pyworks.lua` registers `FileType python` autocmd
 2. On first Python file open: `require("pyworks").setup()` runs
-3. `dependencies.setup()` defers (100ms) to check molten-nvim, image.nvim
-4. `detector.on_file_open()` routes to Python handler
-5. Python handler: setup venv, detect packages, auto-init Molten kernel
+3. Config is validated, normalized and legacy-migrated once; only the merged
+   config reaches dependencies, visibility, keymaps and Molten defaults
+4. `dependencies.setup()` defers (100ms) to check molten-nvim, image.nvim
+5. `detector.on_file_open()` routes to Python handler
+6. Python handler: setup venv, detect packages, auto-init Molten kernel
 
 ## Troubleshooting
 
@@ -379,8 +445,10 @@ A: Press `<leader>jl` first to auto-initialize the kernel for the current file t
 **Q: Jupytext command not found**
 A: Pyworks adds .venv/bin to PATH automatically. Run `:PyworksSetup` to install jupytext.
 
-**Q: Images open in external viewer**
-A: Fixed by default. Ensure you're using Kitty or Ghostty terminal.
+**Q: Images open in external viewer / don't render inline**
+A: Run `:PyworksCapabilities` (or `:checkhealth pyworks`, "Graph & image output")
+for the exact verdict and fix. Kitty, Ghostty and WezTerm are supported; tmux
+needs `set -g allow-passthrough on`; ImageMagick (`magick`) must be installed.
 
 **Q: Matplotlib opens external window**
 A: Don't use `plt.show()`. Just create the plot and let Molten capture it.

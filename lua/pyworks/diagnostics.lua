@@ -187,11 +187,73 @@ function M.run_diagnostics()
 	table.insert(report, "")
 	table.insert(report, "Configuration:")
 	local config_ok, pyworks = pcall(require, "pyworks")
+	local loaded_config = nil
 	if config_ok then
-		local config = pyworks.get_config()
-		if config and config.python then
-			table.insert(report, "  use_uv: " .. tostring(config.python.use_uv))
-			table.insert(report, "  preferred_venv_name: " .. (config.python.preferred_venv_name or ".venv"))
+		local cok, config = pcall(pyworks.get_config)
+		if cok and type(config) == "table" then
+			loaded_config = config
+			if config.python then
+				table.insert(report, "  use_uv: " .. tostring(config.python.use_uv))
+				table.insert(report, "  preferred_venv_name: " .. (config.python.preferred_venv_name or ".venv"))
+			end
+		end
+	end
+
+	-- Surface configuration + single capability verdict (same module/verdict
+	-- as :checkhealth "Graph & image output" and :PyworksCapabilities).
+	local ok_cap, capability = pcall(require, "pyworks.image.capability")
+	if ok_cap and type(capability) == "table" then
+		if type(capability.ensure_matplotlib_probe) == "function" then
+			pcall(capability.ensure_matplotlib_probe)
+		end
+		local rok, cap_report = pcall(capability.get, { config = loaded_config })
+		if rok and type(cap_report) == "table" then
+			local surfaces = type(cap_report.surfaces) == "table" and cap_report.surfaces or {}
+			for _, kind in ipairs({ "text", "error", "image" }) do
+				local entry = surfaces[kind]
+				if type(entry) == "table" then
+					table.insert(
+						report,
+						string.format(
+							"  output.surfaces.%s: configured=%s resolved=%s (%s)",
+							kind,
+							tostring(entry.configured),
+							tostring(entry.resolved),
+							tostring(entry.reason)
+						)
+					)
+				end
+			end
+			if type(loaded_config) == "table" then
+				local image_cfg = type(loaded_config.image) == "table" and loaded_config.image or {}
+				local execution = type(loaded_config.execution) == "table" and loaded_config.execution or {}
+				local output = type(loaded_config.output) == "table" and loaded_config.output or {}
+				local panel = type(output.panel) == "table" and output.panel or {}
+				local float = type(output.float) == "table" and output.float or {}
+				table.insert(
+					report,
+					string.format(
+						"  image.enabled=%s image.backend=%s execution.transport=%s panel.enabled=%s float.enabled=%s",
+						tostring(image_cfg.enabled),
+						tostring(image_cfg.backend),
+						tostring(execution.transport),
+						tostring(panel.enabled),
+						tostring(float.enabled)
+					)
+				)
+			end
+			table.insert(report, "  " .. capability.headline(cap_report))
+			if cap_report.reason then
+				table.insert(report, "  Capability reason: " .. tostring(cap_report.reason))
+			end
+			for _, fix in ipairs(cap_report.fixes or {}) do
+				table.insert(report, "  Capability fix: " .. tostring(fix))
+			end
+			if type(capability.format_matplotlib) == "function" then
+				table.insert(report, "  " .. capability.format_matplotlib(cap_report.matplotlib))
+			end
+		else
+			table.insert(report, "  Capability report unavailable")
 		end
 	end
 

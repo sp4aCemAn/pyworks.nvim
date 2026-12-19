@@ -131,4 +131,63 @@ describe("diagnostics", function()
 		local _, count = content:gsub("jupytext CLI", "")
 		assert.equals(1, count)
 	end)
+
+	it("reports surfaces, resolved options and the shared capability verdict", function()
+		local saved_cap = package.loaded["pyworks.image.capability"]
+		package.loaded["pyworks.image.capability"] = {
+			ensure_matplotlib_probe = function()
+				return { status = "installed", python = "/proj/.customvenv/bin/python3" }
+			end,
+			get = function()
+				return {
+					schema = "pyworks.capabilities/1",
+					level = "degraded",
+					backend = "kitty",
+					terminal = "ghostty",
+					multiplexer = "tmux",
+					reason = "tmux: allow-passthrough off",
+					fixes = { "set -g allow-passthrough on" },
+					matplotlib = { status = "installed", python = "/proj/.customvenv/bin/python3" },
+					surfaces = {
+						text = { configured = "inline", resolved = "inline", reason = "default" },
+						error = { configured = "float", resolved = "float", reason = "default" },
+						image = { configured = "inline", resolved = "inline", reason = "default" },
+					},
+				}
+			end,
+			headline = function(r)
+				return string.format(
+					"Image capability: %s (backend=%s, terminal=%s, multiplexer=%s)",
+					r.level,
+					r.backend,
+					r.terminal,
+					r.multiplexer
+				)
+			end,
+			format_matplotlib = function()
+				return "Matplotlib in project venv: installed (/proj/.customvenv/bin/python3)"
+			end,
+		}
+		package.loaded["pyworks"].get_config = function()
+			return {
+				python = { use_uv = true, preferred_venv_name = stubs.preferred },
+				image = { enabled = true, backend = "auto" },
+				execution = { transport = "molten" },
+				output = { panel = { enabled = false }, float = { enabled = true } },
+			}
+		end
+		local ok, err = pcall(diagnostics.run_diagnostics)
+		package.loaded["pyworks.image.capability"] = saved_cap
+		assert.is_true(ok, tostring(err))
+		local content = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+		assert.is_truthy(content:match("output%.surfaces%.text: configured=inline resolved=inline %(default%)"))
+		assert.is_truthy(content:match("output%.surfaces%.image: configured=inline resolved=inline %(default%)"))
+		assert.is_truthy(content:match("image%.enabled=true image%.backend=auto execution%.transport=molten"))
+		assert.is_truthy(
+			content:match("Image capability: degraded %(backend=kitty, terminal=ghostty, multiplexer=tmux%)")
+		)
+		assert.is_truthy(content:match("Capability reason: tmux: allow%-passthrough off"))
+		assert.is_truthy(content:match("Capability fix: set %-g allow%-passthrough on"))
+		assert.is_truthy(content:match("Matplotlib in project venv: installed"))
+	end)
 end)

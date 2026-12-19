@@ -90,11 +90,58 @@ function M.check()
 		end
 	end
 
-	health.start("Image Visibility")
+	health.start("Graph & image output")
 
-	-- Honest tmux / toolbox / visibility state (full capability report lands
-	-- in the image/capability slice; this keeps the inspector and health
-	-- agreeing on the exact tmux facts).
+	-- Single capability verdict (same module/verdict as :PyworksCapabilities
+	-- and :PyworksDiagnostics): terminal/multiplexer/backend + exact fixes,
+	-- plus the async project-venv matplotlib probe status.
+	local ok_cap, capability = pcall(require, "pyworks.image.capability")
+	if ok_cap and type(capability) == "table" then
+		pcall(capability.ensure_matplotlib_probe)
+		local rok, report = pcall(capability.get)
+		if rok and type(report) == "table" then
+			local headline = capability.headline(report)
+			if report.level == "full" then
+				health.ok(headline)
+			elseif report.level == "degraded" then
+				local msg = headline
+				if report.reason then
+					msg = msg .. " — " .. tostring(report.reason)
+				end
+				local advice = {}
+				for _, fix in ipairs(report.fixes or {}) do
+					advice[#advice + 1] = tostring(fix)
+				end
+				if #advice > 0 then
+					health.warn(msg, advice)
+				else
+					health.warn(msg)
+				end
+			else
+				local msg = headline
+				if report.reason then
+					msg = msg .. " — " .. tostring(report.reason)
+				end
+				health.info(msg)
+			end
+			local mathtext = capability.format_matplotlib(report.matplotlib)
+			local matstate = type(report.matplotlib) == "table" and report.matplotlib.status or "pending"
+			if matstate == "installed" then
+				health.ok(mathtext)
+			elseif matstate == "missing" then
+				health.warn(mathtext, { "pip install matplotlib in the project virtual environment" })
+			else
+				health.info(mathtext)
+			end
+		else
+			health.info("Capability probe unavailable")
+		end
+	else
+		health.info("Capability probe unavailable")
+	end
+
+	-- Honest tmux / toolbox / visibility state (kept alongside the capability
+	-- verdict so health and :PyworksOutputDebug agree on the exact tmux facts).
 	local ok_vis, visibility = pcall(require, "pyworks.image.visibility")
 	if ok_vis and type(visibility) == "table" and type(visibility.get_tmux_info) == "function" then
 		local ok_info, info = pcall(visibility.get_tmux_info)

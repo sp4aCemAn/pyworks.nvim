@@ -521,4 +521,561 @@ describe("pyworks", function()
 			assert.is_false(packages.is_custom_package("only_thing", "python"))
 		end)
 	end)
+
+	describe("Slice 2 config schema defaults", function()
+		it("provides proposed image/output/execution/ui defaults and preserves existing sections", function()
+			local _, config = setup_with_capture()
+			assert.same({
+				enabled = true,
+				backend = "auto",
+				overlap_clear = true,
+				tmux_active_window_only = true,
+				tmux_poll_ms = 500,
+				tmux_toolbox_repair = "auto",
+				max_width = 150,
+				max_height = 40,
+			}, config.image)
+			assert.same({ text = "inline", error = "float", image = "inline" }, config.output.surfaces)
+			assert.same({
+				mode = "reserve",
+				max_text_lines = 500,
+				max_height = 30,
+				max_height_pct = 60,
+				max_width = 0,
+				min_height = 4,
+				max_figures = 3,
+				caption = true,
+			}, config.output.inline)
+			assert.equals(true, config.output.float.enabled)
+			assert.equals("manual", config.output.float.focus)
+			assert.equals(true, config.output.float.auto_close)
+			assert.equals("rounded", config.output.float.border)
+			assert.equals("on-error", config.output.float.error.mode)
+			assert.equals(true, config.output.float.error.history)
+			assert.equals("off", config.output.float.text.auto_open)
+			assert.equals("off", config.output.float.image.auto_open)
+			assert.same({
+				enabled = false,
+				kind = "split",
+				position = "right",
+				size = 60,
+				auto_open = "never",
+				focus = false,
+				figures = "thumbnails",
+				wrap = true,
+				border = "rounded",
+				width = 80,
+				max_width_pct = 90,
+				max_height = 20,
+				max_height_pct = 50,
+			}, config.output.panel)
+			assert.same({ enabled = true, dir = nil, keep_history = false }, config.output.artifacts)
+			assert.equals(true, config.output.stale_on_edit)
+			assert.same({
+				transport = "auto",
+				cell_timeout_ms = 30000,
+				on_timeout = "continue",
+				abort_run_all_on_repeat = true,
+				auto_init = true,
+				ready_hook = "pandas_width",
+				poll_interval_ms = 100,
+			}, config.execution)
+			assert.same({ bold = true, colors = {} }, config.ui.cell_header)
+			assert.equals(false, config.skip_keymaps)
+			assert.equals(false, config.skip_jupytext)
+			assert.is_nil(config.auto_detect)
+			assert.is_table(config.python)
+			assert.is_table(config.notebooks)
+			assert.is_table(config.keymaps)
+			assert.is_table(config.molten)
+		end)
+
+		it("accepts valid non-default schema values", function()
+			local notifications, config = setup_with_capture({
+				output = {
+					surfaces = { text = "inline", error = "notify", image = "placeholder" },
+					inline = { mode = "placeholder", max_text_lines = 2, max_figures = 0 },
+					float = { enabled = true, focus = "never", text = { auto_open = "manual" } },
+					panel = {
+						enabled = true,
+						kind = "float",
+						position = "left",
+						size = 30,
+						auto_open = "on-run",
+						figures = "paths",
+					},
+				},
+				image = { enabled = true, backend = "sixel", tmux_toolbox_repair = false, tmux_poll_ms = 0 },
+				execution = { transport = "molten", on_timeout = "interrupt", ready_hook = false },
+				ui = {
+					cell_header = {
+						bold = false,
+						colors = {
+							idle = "#112233",
+							success = { fg = "#00aa00", bold = false },
+							error = { link = "DiagnosticError" },
+						},
+					},
+				},
+			})
+			assert.is_false(has_warning(notifications, "should be"))
+			assert.equals("notify", config.output.surfaces.error)
+			assert.equals("placeholder", config.output.surfaces.image)
+			assert.equals("placeholder", config.output.inline.mode)
+			assert.equals(2, config.output.inline.max_text_lines)
+			assert.equals(0, config.output.inline.max_figures)
+			assert.equals("never", config.output.float.focus)
+			assert.equals("manual", config.output.float.text.auto_open)
+			assert.equals("float", config.output.panel.kind)
+			assert.equals("left", config.output.panel.position)
+			assert.equals("sixel", config.image.backend)
+			assert.equals(false, config.image.tmux_toolbox_repair)
+			assert.equals(0, config.image.tmux_poll_ms)
+			assert.equals("interrupt", config.execution.on_timeout)
+			assert.equals(false, config.ui.cell_header.bold)
+			assert.equals("#112233", config.ui.cell_header.colors.idle)
+			assert.same({ fg = "#00aa00", bold = false }, config.ui.cell_header.colors.success)
+			assert.same({ link = "DiagnosticError" }, config.ui.cell_header.colors.error)
+		end)
+	end)
+
+	describe("Slice 2 config validation warn+fallback", function()
+		local cases = {
+			{
+				name = "surfaces.text enum",
+				opts = { output = { surfaces = { text = "bogus" } } },
+				path = "surfaces%.text",
+				get = function(c)
+					return c.output.surfaces.text
+				end,
+				expected = "inline",
+			},
+			{
+				name = "surfaces.error enum",
+				opts = { output = { surfaces = { error = "bogus" } } },
+				path = "surfaces%.error",
+				get = function(c)
+					return c.output.surfaces.error
+				end,
+				expected = "float",
+			},
+			{
+				name = "surfaces.image enum",
+				opts = { output = { surfaces = { image = "notify" } } },
+				path = "surfaces%.image",
+				get = function(c)
+					return c.output.surfaces.image
+				end,
+				expected = "inline",
+			},
+			{
+				name = "inline.mode enum",
+				opts = { output = { inline = { mode = "bogus" } } },
+				path = "inline%.mode",
+				get = function(c)
+					return c.output.inline.mode
+				end,
+				expected = "reserve",
+			},
+			{
+				name = "inline.max_text_lines < 2",
+				opts = { output = { inline = { max_text_lines = 1 } } },
+				path = "inline%.max_text_lines",
+				get = function(c)
+					return c.output.inline.max_text_lines
+				end,
+				expected = 500,
+			},
+			{
+				name = "inline.max_height_pct range",
+				opts = { output = { inline = { max_height_pct = 101 } } },
+				path = "inline%.max_height_pct",
+				get = function(c)
+					return c.output.inline.max_height_pct
+				end,
+				expected = 60,
+			},
+			{
+				name = "inline.max_figures negative",
+				opts = { output = { inline = { max_figures = -1 } } },
+				path = "inline%.max_figures",
+				get = function(c)
+					return c.output.inline.max_figures
+				end,
+				expected = 3,
+			},
+			{
+				name = "float.enabled bool",
+				opts = { output = { float = { enabled = "yes" } } },
+				path = "output%.float%.enabled",
+				get = function(c)
+					return c.output.float.enabled
+				end,
+				expected = true,
+			},
+			{
+				name = "float.focus enum",
+				opts = { output = { float = { focus = "always" } } },
+				path = "float%.focus",
+				get = function(c)
+					return c.output.float.focus
+				end,
+				expected = "manual",
+			},
+			{
+				name = "float.error.mode enum",
+				opts = { output = { float = { error = { mode = "bogus" } } } },
+				path = "float%.error%.mode",
+				get = function(c)
+					return c.output.float.error.mode
+				end,
+				expected = "on-error",
+			},
+			{
+				name = "float.width positive",
+				opts = { output = { float = { width = 0 } } },
+				path = "float%.width",
+				get = function(c)
+					return c.output.float.width
+				end,
+				expected = 80,
+			},
+			{
+				name = "panel.kind enum",
+				opts = { output = { panel = { kind = "bogus" } } },
+				path = "panel%.kind",
+				get = function(c)
+					return c.output.panel.kind
+				end,
+				expected = "split",
+			},
+			{
+				name = "panel.size positive",
+				opts = { output = { panel = { size = -5 } } },
+				path = "panel%.size",
+				get = function(c)
+					return c.output.panel.size
+				end,
+				expected = 60,
+			},
+			{
+				name = "panel.auto_open enum",
+				opts = { output = { panel = { auto_open = "bogus" } } },
+				path = "panel%.auto_open",
+				get = function(c)
+					return c.output.panel.auto_open
+				end,
+				expected = "never",
+			},
+			{
+				name = "panel.figures enum",
+				opts = { output = { panel = { figures = "bogus" } } },
+				path = "panel%.figures",
+				get = function(c)
+					return c.output.panel.figures
+				end,
+				expected = "thumbnails",
+			},
+			{
+				name = "image.backend enum",
+				opts = { image = { backend = "bogus" } },
+				path = "image%.backend",
+				get = function(c)
+					return c.image.backend
+				end,
+				expected = "auto",
+			},
+			{
+				name = "image.tmux_poll_ms negative",
+				opts = { image = { tmux_poll_ms = -1 } },
+				path = "image%.tmux_poll_ms",
+				get = function(c)
+					return c.image.tmux_poll_ms
+				end,
+				expected = 500,
+			},
+			{
+				name = "image.max_height positive",
+				opts = { image = { max_height = 0 } },
+				path = "image%.max_height",
+				get = function(c)
+					return c.image.max_height
+				end,
+				expected = 40,
+			},
+			{
+				name = "execution.transport enum",
+				opts = { execution = { transport = "bogus" } },
+				path = "execution%.transport",
+				get = function(c)
+					return c.execution.transport
+				end,
+				expected = "auto",
+			},
+			{
+				name = "execution.cell_timeout_ms positive",
+				opts = { execution = { cell_timeout_ms = 0 } },
+				path = "execution%.cell_timeout_ms",
+				get = function(c)
+					return c.execution.cell_timeout_ms
+				end,
+				expected = 30000,
+			},
+			{
+				name = "execution.on_timeout enum",
+				opts = { execution = { on_timeout = "bogus" } },
+				path = "execution%.on_timeout",
+				get = function(c)
+					return c.execution.on_timeout
+				end,
+				expected = "continue",
+			},
+			{
+				name = "execution.poll_interval_ms positive",
+				opts = { execution = { poll_interval_ms = 0 } },
+				path = "execution%.poll_interval_ms",
+				get = function(c)
+					return c.execution.poll_interval_ms
+				end,
+				expected = 100,
+			},
+			{
+				name = "ui.cell_header.bold bool",
+				opts = { ui = { cell_header = { bold = "yes" } } },
+				path = "cell_header%.bold",
+				get = function(c)
+					return c.ui.cell_header.bold
+				end,
+				expected = true,
+			},
+			{
+				name = "ui.cell_header.colors hex",
+				opts = { ui = { cell_header = { colors = { idle = "red" } } } },
+				path = "colors%.idle",
+				get = function(c)
+					return c.ui.cell_header.colors.idle
+				end,
+				expected = nil,
+			},
+			{
+				name = "ui.cell_header.colors mixed link",
+				opts = { ui = { cell_header = { colors = { error = { link = "Error", bold = true } } } } },
+				path = "colors%.error",
+				get = function(c)
+					return c.ui.cell_header.colors.error
+				end,
+				expected = nil,
+			},
+			{
+				name = "ui.cell_header.colors unknown state",
+				opts = { ui = { cell_header = { colors = { bogus = "#ff0000" } } } },
+				path = "colors%.bogus",
+				get = function(c)
+					return c.ui.cell_header.colors.bogus
+				end,
+				expected = nil,
+			},
+		}
+		for _, case in ipairs(cases) do
+			it("warns and falls back for " .. case.name, function()
+				local notifications, config = setup_with_capture(case.opts)
+				assert.is_true(
+					has_warning(notifications, case.path),
+					"expected warning mentioning " .. case.path .. " for " .. case.name
+				)
+				assert.same(case.expected, case.get(config))
+			end)
+		end
+
+		it("falls back cross-field surfaces with warnings naming dotted keys", function()
+			local notifications, config = setup_with_capture({
+				output = {
+					surfaces = { text = "float", error = "split", image = "split" },
+				},
+			})
+			assert.is_true(has_warning(notifications, "output%.surfaces%.text"))
+			assert.is_true(has_warning(notifications, "output%.surfaces%.error"))
+			assert.is_true(has_warning(notifications, "output%.surfaces%.image"))
+			assert.equals("inline", config.output.surfaces.text, "Molten-era text falls back to inline")
+			assert.equals(
+				"float",
+				config.output.surfaces.error,
+				"split while panel disabled falls back to kind default"
+			)
+			assert.equals("inline", config.output.surfaces.image)
+		end)
+
+		it("gates text/image float on output.float.enabled while keeping split when panel enabled", function()
+			local notifications, config = setup_with_capture({
+				output = {
+					surfaces = { text = "inline", error = "float", image = "float" },
+					float = { enabled = false },
+					panel = { enabled = true },
+				},
+			})
+			assert.is_true(has_warning(notifications, "output%.surfaces%.image"))
+			assert.is_true(has_warning(notifications, "output%.float%.enabled"))
+			assert.equals("inline", config.output.surfaces.image)
+
+			local notifications2, config2 = setup_with_capture({
+				output = {
+					surfaces = { image = "split" },
+					panel = { enabled = true },
+				},
+			})
+			assert.is_false(has_warning(notifications2, "output%.surfaces%.image"))
+			assert.equals("split", config2.output.surfaces.image)
+		end)
+
+		it("normalizes an invalid execution.transport before the text cross-field fallback", function()
+			local notifications, config = setup_with_capture({
+				execution = { transport = "bogus" },
+				output = { surfaces = { text = "float" } },
+			})
+			assert.is_true(has_warning(notifications, "execution%.transport"))
+			assert.is_true(has_warning(notifications, "output%.surfaces%.text"))
+			assert.equals("auto", config.execution.transport)
+			assert.equals("inline", config.output.surfaces.text)
+		end)
+	end)
+
+	describe("Slice 2 legacy migration", function()
+		it("migrates image_backend, skip_image, skip_molten and molten.virt_text_max_lines with notices", function()
+			local notifications, config = setup_with_capture({
+				image_backend = "ueberzug",
+				skip_image = true,
+				skip_molten = true,
+				molten = { virt_text_max_lines = 800 },
+				skip_keymaps = true,
+				skip_jupytext = true,
+			})
+			assert.equals("ueberzug", config.image.backend)
+			assert.equals(false, config.image.enabled)
+			assert.equals("none", config.execution.transport)
+			assert.equals(800, config.output.inline.max_text_lines)
+			assert.equals(800, config.molten.virt_text_max_lines)
+			assert.is_true(config.skip_keymaps)
+			assert.is_true(config.skip_jupytext)
+			assert.is_nil(config.image_backend)
+			assert.is_nil(config.skip_image)
+			assert.is_nil(config.skip_molten)
+			assert.is_nil(config.auto_detect)
+			assert.is_true(has_warning(notifications, "image_backend is deprecated"))
+			assert.is_true(has_warning(notifications, "skip_image is deprecated"))
+			assert.is_true(has_warning(notifications, "skip_molten is deprecated"))
+			assert.is_true(has_warning(notifications, "molten%.virt_text_max_lines is deprecated"))
+		end)
+
+		it("new keys win when both legacy and new options are provided", function()
+			local notifications, config = setup_with_capture({
+				image_backend = "ueberzug",
+				image = { backend = "sixel", enabled = true },
+				skip_image = true,
+				skip_molten = true,
+				execution = { transport = "molten" },
+				molten = { virt_text_max_lines = 800 },
+				output = { inline = { max_text_lines = 300 } },
+			})
+			assert.equals("sixel", config.image.backend)
+			assert.equals(true, config.image.enabled)
+			assert.equals("molten", config.execution.transport)
+			assert.equals(300, config.output.inline.max_text_lines)
+			assert.equals(300, config.molten.virt_text_max_lines)
+			assert.is_true(has_warning(notifications, "image_backend ignored"))
+			assert.is_true(has_warning(notifications, "skip_image ignored"))
+			assert.is_true(has_warning(notifications, "skip_molten ignored"))
+			assert.is_true(has_warning(notifications, "molten%.virt_text_max_lines ignored"))
+		end)
+	end)
+
+	describe("Slice 2 merged-config plumbing (F10)", function()
+		it(
+			"passes only normalized merged config to dependencies, visibility, keymaps and configure_dependencies",
+			function()
+				local calls = {}
+				local notifications = {}
+				local orig_notify = vim.notify
+				local orig_defer = vim.defer_fn
+				local deps = require("pyworks.dependencies")
+				local vis = require("pyworks.image.visibility")
+				local km = require("pyworks.keymaps")
+				local orig_dep_setup, orig_dep_img = deps.setup, deps.configure_image
+				local orig_vis_setup, orig_vis_refresh = vis.setup, vis.refresh
+				local orig_km_setup = km.setup_global_keymaps
+				local pyworks = require("pyworks")
+				local orig_configure_deps = pyworks.configure_dependencies
+				local saved_molten_max = vim.g.molten_virt_text_max_lines
+				vim.g.molten_virt_text_max_lines = nil
+
+				local ok, err = pcall(function()
+					vim.notify = function(msg)
+						notifications[#notifications + 1] = tostring(msg)
+					end
+					vim.defer_fn = function(fn)
+						fn()
+						return 1
+					end
+					deps.setup = function(o)
+						calls.dependencies_setup = o
+					end
+					deps.configure_image = function(o)
+						calls.configure_image = o
+						return true, "stub", { did_setup = false }
+					end
+					vis.setup = function(o)
+						calls.visibility_setup = o
+						return true
+					end
+					vis.refresh = function() end
+					km.setup_global_keymaps = function(o)
+						calls.keymap_setup = o
+					end
+					pyworks.configure_dependencies = function(o)
+						calls.configure_dependencies = o
+						return orig_configure_deps(o)
+					end
+					pyworks.setup({
+						image_backend = "ueberzug",
+						skip_jupytext = true,
+						output = { surfaces = { error = "bogus" }, inline = { max_text_lines = 222 } },
+					})
+				end)
+
+				deps.setup, deps.configure_image = orig_dep_setup, orig_dep_img
+				vis.setup, vis.refresh = orig_vis_setup, orig_vis_refresh
+				km.setup_global_keymaps = orig_km_setup
+				pyworks.configure_dependencies = orig_configure_deps
+				vim.defer_fn = orig_defer
+				vim.notify = orig_notify
+				vim.g.molten_virt_text_max_lines = saved_molten_max
+
+				assert.is_true(ok, tostring(err))
+				for _, name in ipairs({
+					"dependencies_setup",
+					"configure_dependencies",
+					"configure_image",
+					"visibility_setup",
+					"keymap_setup",
+				}) do
+					local got = calls[name]
+					assert.is_table(got, name .. " must receive a config table")
+					assert.equals("ueberzug", got.image.backend, name .. " must receive normalized image.backend")
+					assert.equals("float", got.output.surfaces.error, name .. " must receive normalized surfaces.error")
+					assert.equals(222, got.output.inline.max_text_lines, name .. " must receive merged max_text_lines")
+					assert.equals(true, got.skip_jupytext)
+					assert.is_nil(got.image_backend, name .. " must not receive raw legacy keys")
+					assert.is_table(got.image)
+					assert.is_table(got.output)
+					assert.is_table(got.execution)
+					assert.is_table(got.ui)
+				end
+				-- setup() wrote the merged max_text_lines as the early molten default.
+				-- (Restored above; assert via the consumer config instead of leaking.)
+				assert.is_true(
+					has_warning({ { msg = table.concat(notifications, "\n") } }, "image_backend is deprecated")
+				)
+				assert.is_true(has_warning({ { msg = table.concat(notifications, "\n") } }, "surfaces%.error"))
+			end
+		)
+	end)
 end)

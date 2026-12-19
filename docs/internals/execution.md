@@ -96,9 +96,9 @@ clamps). Cursor moves run under `with_suppressed_events`.
 Namespace lookup (`get_molten_namespace`) must match
 **`"molten-extmarks"` exactly** — the block comment near the top of
 keymaps.lua is law: `^molten` prefix matching nondeterministically hits
-`molten-highlights` and causes 30s timeouts (pre-91adb5c). Cached as a
-scalar; invalidated on BufEnter except while a notebook reload is in
-flight (recursion guard check).
+`molten-highlights` and causes 30s timeouts (pre-91adb5c). It is re-resolved
+from `nvim_get_namespaces()` on each use (the earlier scalar cache was
+removed); never replace the exact-name lookup with a pattern.
 
 ## Output model + reserved inline figures (Slice 1c)
 
@@ -143,15 +143,17 @@ First cut of the redesign (`docs/GRAPH_OUTPUT_UI_REDESIGN.md` §2.1/§3.1–3.4)
   `core.notifications`; degraded capability renders one-line placeholders;
   `none` leaves Molten's status row only. `M.clear(bufnr)` removes reservations
   on delete/wipeout/reload/deinit.
-- **`notebook/presentation.lua`** — composition root for now (surface resolver
-  lands in Slice 2): reads optional `output.surfaces.image` / `output.inline`
-  with defaults `inline` + `reserve`. Owns triggers: `VimResized`/`WinScrolled`
-  via scheduled refresh of active buffers, cleanup on
-  `BufDelete`/`BufWipeout`/`User MoltenDeinitPost`, and renders from the
-  existing 150 ms `TextChanged` debounce in `ui.setup_buffer`. The existing
-  completion callback in `keymaps.lua` (`wait_for_cell_completion` success and
-  timeout) calls `presentation.render(bufnr)` until Slice 3 events replace it;
-  run-all dispatch/cell_engine.plant_cell plant identities. The
+- **`notebook/presentation.lua`** — composition root; since Slice 2 routes the
+  image kind through the pure resolver `core/output_surface.lua`
+  (`{configured, resolved, reason}`) instead of reading config ad hoc. Owns
+  triggers: `VimResized`/`WinScrolled` via scheduled refresh of active
+  buffers, cleanup on `BufDelete`/`BufWipeout`/`User MoltenDeinitPost`, and
+  renders from the existing 150 ms `TextChanged` debounce in `ui.setup_buffer`.
+  Float/panel renderers arrive in Slices 4/4b; resolved non-inline surfaces
+  clear the inline block for now. The existing completion callback in
+  `keymaps.lua` (`wait_for_cell_completion` success and timeout) calls
+  `presentation.render(bufnr)` until Slice 3 events replace it; run-all
+  dispatch/cell_engine.plant_cell plant identities. The
   `Out[N]: ✓ Done`/`"molten-extmarks"` completion contract is unchanged.
 
 Guarded by `tests/output_model_spec.lua` (identity/follow/merge, parser shapes,
@@ -163,25 +165,66 @@ fallback/none, cleanup/triggers).
 
 ## UI (ui.lua)
 
-`number_cells` (line 79): virt-text `[Cell N: code|markdown]` in
-`pyworks_cell_numbers` ns from `cell_model.markers` (F3), red/green by
-`M.executed_cells[buf][N]` (mark_cell_executed line 50 / cleared line 61),
-debounced 150ms renumber on TextChanged (setup_buffer line 225). Folding:
-`cell_fold_expr` (line 128) starts a fold at each marker via
-`cell_model.is_marker_line`, `cell_fold_text` (:138) labels folds from the
-model. Float windows: `create_floating_window` (line 351) —
-`q`/`<Esc>`/WinLeave close it.
+`number_cells`: virt-text `[Cell N: code|markdown|raw]` in
+`pyworks_cell_numbers` ns from `cell_model.markers` (F3), using O(1) state →
+group lookups into the canonical `PyworksCellHeader<State>` groups
+(`success` when `M.executed_cells[buf][N]` is set, else `idle`;
+mark_cell_executed / mark_cell_cleared), debounced 150ms renumber on
+TextChanged (setup_buffer). The full status-text state machine lands in
+Slice 3. Header highlights are owned solely by `ui.setup_cell_highlights()`
+(configured via `ui.cell_header` in merged config): applied from `setup()`
+and re-applied on `ColorScheme`/`OptionSet background`; default colors
+resolve colorscheme `DiagnosticOk/Error/Warn/Info`/`Comment` with legacy
+background-dependent hex fallback; `PyworksCellNumberUnrun/Executed` remain
+attribute aliases. `number_cells` never calls `nvim_set_hl`/`nvim_get_hl`.
+Folding: `cell_fold_expr` starts a fold at each marker via
+`cell_model.is_marker_line`, `cell_fold_text` labels folds from the model.
+Float windows: `create_floating_window` — `q`/`<Esc>`/WinLeave close it.
+
+## Output surfaces + capability (Slice 2)
+
+- **`core/output_surface.lua`** — pure per-kind resolver
+  `resolve(kind, normalized_config, ctx)` → `{configured, resolved, reason}`
+  for `text`/`error`/`image` (and `resolve_all`). Precedence: transport
+  limitation (text non-inline under Molten → `inline`), opt-in gates (`split`
+  needs `output.panel.enabled` + renderer availability; text/image `float`
+  need `output.float.enabled`), headless suppression (float/split/inline
+  image → `none`, reason `headless`), image capability `none` (inline/
+  placeholder → `none`, reason `capability none`; float/split routing and
+  text/error unaffected). No config mutation; renderers consume `resolved`.
+- **`image/capability.lua`** — pure `evaluate(input)` decision table and
+  `detect_backend(env, opts)`; `get(opts)` gathers live env, tmux visibility
+  snapshot, image.nvim availability, ImageMagick probe and resolved surfaces.
+  Terminal detection: kitty/Ghostty/WezTerm (kitty protocol), iTerm2 honestly
+  degraded (no kitty protocol), X11/Wayland ueberzug, unknown; tmux requires
+  `allow-passthrough on|all` + kitty-capable client for `full` (exact
+  `set -g allow-passthrough on` fix; `focus-events off` is an advisory
+  `set -g focus-events on` fix), zellij degraded; headless/image disabled/
+  backend none/image.nvim missing → `none`; missing ImageMagick degrades with
+  `install ImageMagick (\`magick\`)`. Async project-venv matplotlib probe
+  (`probe_matplotlib`/`ensure_matplotlib_probe` via
+  `utils.async_system_call`, cached) reports installed/missing/no_venv/pending.
+  `:PyworksCapabilities [json]`, `:checkhealth pyworks` ("Graph & image
+  output") and `:PyworksDiagnostics` all format the same verdict/fixes.
+- **`image/backend.lua`** — image.nvim single-owner setup moved out of
+  `dependencies.configure_image`: idempotency token owned by dependencies,
+  lazy-spec deferral, tmux toolbox repair wait, merged `image.*` options
+  (`max_width`/`max_height`, `overlap_clear`, `tmux_active_window_only`),
+  `image.enabled=false` / `image.backend="none"` skip, explicit backend
+  override. `dependencies.configure_image` is a thin delegating wrapper;
+  `dependencies._detect_image_backend` preserves the legacy three-value shape.
+  `ensure_dependencies` reports unsupported terminals via capability fixes
+  instead of the old "Missing dependencies … :Lazy sync" message and never
+  recommends iTerm2.
 
 ## Molten dependency surface
 
-`dependencies.lua` detects the image backend (line 10: kitty/ghostty/
-wezterm → kitty protocol; iTerm2 does NOT speak it (supported=false +
-honest message, v0.4.1); X11→ueberzug, tmux/unknown→kitty+warning)
-and drives Molten's remote-plugin registration (`register_molten`
-→ `UpdateRemotePlugins` once per session, requires pynvim in
-`g:python3_host_prog`). Molten is a *remote* plugin: its
-`exists(":MoltenInit")` check (not a Lua require) is the availability test
-everywhere.
+`dependencies.lua` drives Molten's remote-plugin registration
+(`register_molten` → `UpdateRemotePlugins` once per session, requires pynvim in
+`g:python3_host_prog`); image backend detection/setup now lives in
+`image/capability.lua` + `image/backend.lua` (see above). Molten is a *remote*
+plugin: its `exists(":MoltenInit")` check (not a Lua require) is the
+availability test everywhere.
 
 **The registration chain (debugged live 2026-11-22 — every step failed
 independently once):**
@@ -283,6 +326,10 @@ idle or outside tmux, cleanup/teardown), `tests/output_debug_spec.lua`
 ## Covered by
 
 - `tests/keymaps_spec.lua` (pure helpers via `M._*` exports),
-  `tests/cell_engine_spec.lua`, `tests/ui_spec.lua`; live: `./test/container.sh
-  e2e` (kernel provisioning → run → polling; currently partially red due to
-  the known-upstream stream bug — see test/ENVIRONMENT_PLAN.md findings §4).
+  `tests/cell_engine_spec.lua`, `tests/ui_spec.lua` (cell header colors),
+  `tests/output_surface_spec.lua` (resolver matrix),
+  `tests/capabilities_spec.lua` (decision table + async matplotlib probe +
+  honest messages), `tests/health_spec.lua`, `tests/diagnostics_spec.lua`;
+  live: `./test/container.sh e2e` (kernel provisioning → run → polling;
+  currently partially red due to the known-upstream stream bug — see
+  test/ENVIRONMENT_PLAN.md findings §4).

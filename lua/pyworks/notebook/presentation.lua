@@ -1,14 +1,16 @@
--- Presentation composition root (Slice 1c).
+-- Presentation composition root (Slice 1c + Slice 2 resolver wiring).
 --
 -- Owns the inline-figure refresh triggers and delegates rendering to
--- notebook/inline_figure.lua. The full per-kind surface resolver arrives in
--- Slice 2; for now the inline/placeholder/none image cases are honored with
--- proposal defaults.
+-- notebook/inline_figure.lua. Per-kind surfaces come from the single pure
+-- resolver (core/output_surface.lua), never ad-hoc config reads; float/panel
+-- renderers arrive in Slices 4/4b, so non-inline resolved surfaces clear the
+-- inline block here.
 
 local M = {}
 
 local inline_figure = require("pyworks.notebook.inline_figure")
 local output_model = require("pyworks.core.output_model")
+local output_surface = require("pyworks.core.output_surface")
 
 local DEFAULTS = inline_figure._DEFAULTS
 
@@ -22,34 +24,49 @@ local function resolve_bufnr(bufnr)
 	return bufnr
 end
 
-local function read_config()
-	local surface = "inline"
+local function read_config(opts)
+	opts = opts or {}
 	local mode = "reserve"
 	local inline_config = vim.deepcopy(DEFAULTS)
+	local cfg = {}
 	local ok, pyworks = pcall(require, "pyworks")
 	if ok and type(pyworks) == "table" and type(pyworks.get_config) == "function" then
-		local cfg_ok, cfg = pcall(pyworks.get_config)
-		if cfg_ok and type(cfg) == "table" and type(cfg.output) == "table" then
-			local output = cfg.output
-			if type(output.surfaces) == "table" and output.surfaces.image ~= nil then
-				surface = output.surfaces.image
-			end
-			if type(output.inline) == "table" then
-				if output.inline.mode ~= nil then
-					mode = output.inline.mode
-				end
-				for key, value in pairs(output.inline) do
-					if key ~= "mode" then
-						inline_config[key] = value
-					end
-				end
+		local cfg_ok, loaded = pcall(pyworks.get_config)
+		if cfg_ok and type(loaded) == "table" then
+			cfg = loaded
+		end
+	end
+	local output = type(cfg.output) == "table" and cfg.output or {}
+	if type(output.inline) == "table" then
+		if output.inline.mode ~= nil then
+			mode = output.inline.mode
+		end
+		for key, value in pairs(output.inline) do
+			if key ~= "mode" then
+				inline_config[key] = value
 			end
 		end
 	end
+	local execution = type(cfg.execution) == "table" and cfg.execution or {}
+	local capabilities = opts.capability
+	if capabilities == nil then
+		capabilities = { level = "full" }
+	end
+	if type(cfg.image) == "table" and cfg.image.enabled == false then
+		capabilities = { level = "none", reason = "image.enabled = false" }
+	end
+	local resolution = output_surface.resolve("image", cfg, {
+		transport = execution.transport or "auto",
+		capabilities = capabilities,
+		headless = opts.headless == true,
+		panel_available = false,
+	})
 	return {
-		surface = surface,
+		surface = resolution.resolved or "inline",
 		mode = mode,
 		inline = inline_config,
+		resolution = resolution,
+		config = cfg,
 	}
 end
 
@@ -81,7 +98,7 @@ function M.render(bufnr, opts)
 	end
 	active[bufnr] = true
 
-	local config = read_config()
+	local config = read_config(opts)
 	local surface = config.surface
 	local mode = config.mode
 
@@ -92,9 +109,13 @@ function M.render(bufnr, opts)
 		records = opts.records
 	end
 
-	if surface == "none" or mode == "none" then
+	if surface == "none" or (surface == "inline" and mode == "none") then
 		inline_figure.clear(bufnr)
-		return { skipped = true, reason = "figures-none" }
+		return {
+			skipped = true,
+			reason = "figures-none",
+			resolution = config.resolution,
+		}
 	end
 
 	local capability = opts.capability
@@ -115,9 +136,13 @@ function M.render(bufnr, opts)
 				capability = { level = "degraded", reason = "placeholder mode" }
 			end
 		else
-			-- float/split are Slice 2+/4 surfaces; no inline reserved block.
+			-- float/split renderers arrive in Slices 4/4b; no inline block now.
 			inline_figure.clear(bufnr)
-			return { skipped = true, reason = "non-inline surface" }
+			return {
+				skipped = true,
+				reason = "non-inline surface",
+				resolution = config.resolution,
+			}
 		end
 	end
 	inline_opts.capability = capability

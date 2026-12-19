@@ -75,10 +75,15 @@ Point an agent here to answer "how does this plugin work" without reading
 | `core/notifications.lua` | deduped, context-aware notify | infrastructure |
 | `core/error_handler.lua` | protected_call, validators | infrastructure |
 | `utils.lua` | project paths, system wrappers | detection, environment |
-| `dependencies.lua` | lazy.nvim dep checks, image backend | startup |
+| `dependencies.lua` | lazy.nvim dep checks, image setup wrapper/registration | startup |
 | `commands/create.lua` | PyworksNewPython{,Notebook} | notebooks |
 | `health.lua` / `diagnostics.lua` | :checkhealth / :PyworksDiagnostics | infrastructure |
 | `image/visibility.lua` | figure hide/show policy, tmux capture/repair, fallback timer | execution |
+| `image/capability.lua` | terminal/multiplexer/backend capability verdict, fixes, matplotlib probe | execution |
+| `image/backend.lua` | single-owner image.nvim setup wrapper | startup, execution |
+| `core/output_surface.lua` | pure per-kind output surface resolver | execution |
+| `core/output_model.lua` | per-cell output/status/figure model | execution |
+| `notebook/presentation.lua` | presentation composition root + refresh triggers | execution |
 | `notebook/output_debug.lua` | :PyworksOutputDebug placement/tmux inspector | execution |
 
 ## Evaluations

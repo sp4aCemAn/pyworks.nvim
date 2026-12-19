@@ -5,6 +5,7 @@ local ui = require("pyworks.ui")
 
 describe("ui", function()
 	local test_bufnr
+	local saved_background
 
 	before_each(function()
 		-- Create a fresh test buffer before each test
@@ -12,6 +13,7 @@ describe("ui", function()
 		vim.api.nvim_set_current_buf(test_bufnr)
 		-- Reset executed cells tracking
 		ui.executed_cells = {}
+		saved_background = vim.o.background
 	end)
 
 	after_each(function()
@@ -19,7 +21,21 @@ describe("ui", function()
 		if vim.api.nvim_buf_is_valid(test_bufnr) then
 			vim.api.nvim_buf_delete(test_bufnr, { force = true })
 		end
+		-- Restore background (F34: light-mode tests used to pollute later tests)
+		vim.o.background = saved_background
 	end)
+
+	local function with_pyworks_config(cfg, fn)
+		local saved = package.loaded["pyworks"]
+		package.loaded["pyworks"] = {
+			get_config = function()
+				return cfg
+			end,
+		}
+		local ok, err = pcall(fn)
+		package.loaded["pyworks"] = saved
+		assert.is_true(ok, tostring(err))
+	end
 
 	describe("setup_cell_highlights", function()
 		it("should create highlight groups for dark mode", function()
@@ -44,6 +60,141 @@ describe("ui", function()
 
 			assert.is_not_nil(unrun_hl.fg)
 			assert.is_not_nil(executed_hl.fg)
+		end)
+
+		it("defines every canonical PyworksCellHeader<State> group and legacy aliases", function()
+			with_pyworks_config({ ui = { cell_header = { bold = true, colors = {} } } }, function()
+				vim.o.background = "dark"
+				ui.setup_cell_highlights()
+				for _, state in ipairs({
+					"idle",
+					"queued",
+					"running",
+					"success",
+					"error",
+					"timeout",
+					"interrupted",
+					"stale",
+					"partial",
+				}) do
+					local group = ui.STATE_HIGHLIGHTS[state]
+					assert.equals("PyworksCellHeader" .. state:sub(1, 1):upper() .. state:sub(2), group)
+					local attrs = vim.api.nvim_get_hl(0, { name = group, link = false })
+					assert.is_true(next(attrs) ~= nil, group .. " must be defined")
+					assert.is_true(attrs.bold == true, group .. " should be bold by default")
+				end
+				-- Legacy aliases are attribute copies of Idle/Success.
+				local idle = vim.api.nvim_get_hl(0, { name = "PyworksCellHeaderIdle", link = false })
+				local success = vim.api.nvim_get_hl(0, { name = "PyworksCellHeaderSuccess", link = false })
+				local unrun = vim.api.nvim_get_hl(0, { name = "PyworksCellNumberUnrun", link = false })
+				local executed = vim.api.nvim_get_hl(0, { name = "PyworksCellNumberExecuted", link = false })
+				assert.equals(idle.fg, unrun.fg)
+				assert.equals(success.fg, executed.fg)
+				assert.is_true(unrun.bold)
+				assert.is_true(executed.bold)
+			end)
+		end)
+
+		it("resolves default colors from colorscheme Diagnostic*/Comment groups", function()
+			local target_fg = 0x00aaff
+			vim.api.nvim_set_hl(0, "DiagnosticOk", { fg = target_fg })
+			with_pyworks_config({ ui = { cell_header = { bold = true, colors = {} } } }, function()
+				ui.setup_cell_highlights()
+				local success = vim.api.nvim_get_hl(0, { name = "PyworksCellHeaderSuccess", link = false })
+				assert.equals(target_fg, success.fg)
+				assert.is_true(success.bold)
+			end)
+		end)
+
+		it("allows hex, attribute-table and link overrides from merged config", function()
+			with_pyworks_config({
+				ui = {
+					cell_header = {
+						bold = false,
+						colors = {
+							idle = "#112233",
+							error = { fg = "#ff0000", italic = true },
+							success = { link = "DiagnosticInfo" },
+						},
+					},
+				},
+			}, function()
+				ui.setup_cell_highlights()
+				local idle = vim.api.nvim_get_hl(0, { name = "PyworksCellHeaderIdle", link = false })
+				assert.equals(0x112233, idle.fg)
+				assert.is_falsy(idle.bold)
+				local err = vim.api.nvim_get_hl(0, { name = "PyworksCellHeaderError", link = false })
+				assert.equals(0xff0000, err.fg)
+				assert.is_true(err.italic)
+				assert.is_falsy(err.bold)
+				local success_raw = vim.api.nvim_get_hl(0, { name = "PyworksCellHeaderSuccess", link = true })
+				assert.equals("DiagnosticInfo", success_raw.link)
+				-- Legacy alias copies the configured idle attrs.
+				local unrun = vim.api.nvim_get_hl(0, { name = "PyworksCellNumberUnrun", link = false })
+				assert.equals(0x112233, unrun.fg)
+			end)
+		end)
+
+		it("falls back to legacy background-dependent hex when default target groups are undefined", function()
+			local targets = { "Comment", "DiagnosticOk", "DiagnosticError", "DiagnosticInfo", "DiagnosticWarn" }
+			local saved = {}
+			for _, name in ipairs(targets) do
+				saved[name] = vim.api.nvim_get_hl(0, { name = name, link = true })
+			end
+			local function empty_targets()
+				for _, name in ipairs(targets) do
+					vim.api.nvim_set_hl(0, name, {})
+				end
+			end
+			local ok, err = pcall(function()
+				with_pyworks_config({ ui = { cell_header = { bold = true, colors = {} } } }, function()
+					-- Changing 'background' reloads default highlight groups, so
+					-- clear the targets after each background switch.
+					vim.o.background = "dark"
+					empty_targets()
+					ui.setup_cell_highlights()
+					local idle_dark = vim.api.nvim_get_hl(0, { name = "PyworksCellHeaderIdle", link = false })
+					local success_dark = vim.api.nvim_get_hl(0, { name = "PyworksCellHeaderSuccess", link = false })
+					assert.equals(0xff0000, idle_dark.fg)
+					assert.equals(0x00aa00, success_dark.fg)
+					vim.o.background = "light"
+					empty_targets()
+					ui.setup_cell_highlights()
+					local idle_light = vim.api.nvim_get_hl(0, { name = "PyworksCellHeaderIdle", link = false })
+					local success_light = vim.api.nvim_get_hl(0, { name = "PyworksCellHeaderSuccess", link = false })
+					assert.equals(0x2222dd, idle_light.fg)
+					assert.equals(0x121704, success_light.fg)
+				end)
+			end)
+			for name, def in pairs(saved) do
+				vim.api.nvim_set_hl(0, name, def)
+			end
+			assert.is_true(ok, tostring(err))
+		end)
+
+		it("re-applies configured highlights on ColorScheme and owns OptionSet background", function()
+			local cfg = { ui = { cell_header = { bold = true, colors = { success = "#010203" } } } }
+			with_pyworks_config(cfg, function()
+				ui.setup_cell_highlights()
+				assert.equals(0x010203, vim.api.nvim_get_hl(0, { name = "PyworksCellHeaderSuccess" }).fg)
+				cfg.ui.cell_header.colors.success = "#040506"
+				vim.cmd("doautocmd ColorScheme")
+				assert.equals(0x040506, vim.api.nvim_get_hl(0, { name = "PyworksCellHeaderSuccess" }).fg)
+			end)
+			local has_color, has_option, desc_ok = false, false, true
+			for _, au in ipairs(vim.api.nvim_get_autocmds({ group = "PyworksCellHighlights" })) do
+				if au.event == "ColorScheme" then
+					has_color = true
+				elseif au.event == "OptionSet" then
+					has_option = true
+				end
+				if type(au.desc) ~= "string" or au.desc == "" then
+					desc_ok = false
+				end
+			end
+			assert.is_true(has_color)
+			assert.is_true(has_option)
+			assert.is_true(desc_ok)
 		end)
 	end)
 
@@ -159,6 +310,44 @@ describe("ui", function()
 			local marks = vim.api.nvim_buf_get_extmarks(test_bufnr, ns, 0, -1, {})
 
 			assert.equals(0, #marks)
+		end)
+
+		it("labels raw cells and uses O(1) configured header groups without per-cell hl calls", function()
+			vim.api.nvim_buf_set_lines(test_bufnr, 0, -1, false, {
+				"# %% [raw]",
+				"raw payload",
+				"# %%",
+				"x = 1",
+			})
+			ui.mark_cell_executed(2)
+			local ns = vim.api.nvim_create_namespace("pyworks_cell_numbers")
+			local orig_set = vim.api.nvim_set_hl
+			local orig_get = vim.api.nvim_get_hl
+			local hl_calls = 0
+			vim.api.nvim_set_hl = function(...)
+				hl_calls = hl_calls + 1
+				return orig_set(...)
+			end
+			vim.api.nvim_get_hl = function(...)
+				hl_calls = hl_calls + 1
+				return orig_get(...)
+			end
+			local ok, err = pcall(ui.number_cells)
+			vim.api.nvim_set_hl = orig_set
+			vim.api.nvim_get_hl = orig_get
+			assert.is_true(ok, tostring(err))
+			assert.equals(0, hl_calls, "number_cells must not call nvim_set_hl/nvim_get_hl per cell")
+			local marks = vim.api.nvim_buf_get_extmarks(test_bufnr, ns, 0, -1, { details = true })
+			local by_row = {}
+			for _, mark in ipairs(marks) do
+				by_row[mark[2] + 1] = mark
+			end
+			local raw_chunks = by_row[1][4].virt_text
+			assert.equals(" [Cell 1: raw]", raw_chunks[1][1])
+			assert.equals("PyworksCellHeaderIdle", raw_chunks[1][2])
+			local executed_chunks = by_row[3][4].virt_text
+			assert.equals(" [Cell 2: code]", executed_chunks[1][1])
+			assert.equals("PyworksCellHeaderSuccess", executed_chunks[1][2])
 		end)
 	end)
 

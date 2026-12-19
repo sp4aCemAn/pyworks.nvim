@@ -4,53 +4,13 @@
 local M = {}
 
 local utils = require("pyworks.utils")
-local visibility = require("pyworks.image.visibility")
 
--- Detect terminal backend for image rendering
--- Returns: backend name (string), is_supported (boolean), detection_info (string)
+-- Image backend detection moved to image/capability.lua (Slice 2). This
+-- thin wrapper preserves the historical three-value test hook shape.
 local function detect_image_backend()
-	local term_program = vim.env.TERM_PROGRAM or ""
-	local kitty_window_id = vim.env.KITTY_WINDOW_ID
-	local wezterm_pane = vim.env.WEZTERM_PANE
-	local iterm_session = vim.env.ITERM_SESSION_ID
-	local ghostty = vim.env.GHOSTTY_RESOURCES_DIR
-
-	-- Check for kitty protocol support (highest priority)
-	if kitty_window_id or term_program:lower():match("kitty") then
-		return "kitty", true, "Detected Kitty terminal"
-	end
-
-	-- Check for Ghostty (uses kitty protocol)
-	if ghostty or term_program:lower():match("ghostty") then
-		return "kitty", true, "Detected Ghostty terminal (kitty protocol)"
-	end
-
-	-- Check for WezTerm (uses kitty protocol)
-	if wezterm_pane or term_program:lower():match("wezterm") then
-		return "kitty", true, "Detected WezTerm (kitty protocol)"
-	end
-
-	-- Check for iTerm2 — NOT kitty-protocol capable (it has its own inline
-	-- image escape codes, which image.nvim's kitty backend does not speak).
-	-- Claiming support here produced broken renders instead of an honest
-	-- warning (v0.4.1).
-	if iterm_session or term_program:lower():match("iterm") then
-		return "kitty", false, "Detected iTerm2 - no kitty graphics protocol; images likely won't render"
-	end
-
-	-- Check for X11 environments (ueberzug)
-	if vim.env.DISPLAY and vim.fn.executable("ueberzug") == 1 then
-		return "ueberzug", true, "Detected X11 with ueberzug"
-	end
-
-	-- Check for tmux (may work with underlying terminal)
-	if vim.env.TMUX then
-		-- tmux passthrough may work if underlying terminal supports kitty
-		return "kitty", false, "Running in tmux - image support may be limited"
-	end
-
-	-- Fallback: try kitty but warn it may not work
-	return "kitty", false, "Unknown terminal - image rendering may not work"
+	local capability = require("pyworks.image.capability")
+	local verdict = capability.detect_backend(nil)
+	return verdict.backend, verdict.supported, verdict.info
 end
 
 local function get_configured_venv_name()
@@ -97,121 +57,44 @@ local function jupytext_cli_available()
 	return vim.fn.executable(resolve_venv_path() .. "/bin/jupytext") == 1
 end
 
--- Module-local idempotency flag: once image.nvim setup succeeds here (or was
--- already initialized elsewhere), never call image.setup a second time.
-local configured = false
+-- Module-local idempotency token: once image.nvim setup succeeds here (or was
+-- already initialized elsewhere), never call image.setup a second time. The
+-- actual setup implementation lives in image/backend.lua (Slice 2); the token
+-- stays here so a dependencies module reload also resets single-owner state.
+local image_setup_state = { configured = false }
 
--- Configure image.nvim with the canonical pyworks settings.
+-- Configure image.nvim with the canonical pyworks settings (delegates to
+-- pyworks.image.backend; single owner, idempotent, respects merged
+-- image.enabled/image.backend + legacy skip_image/image_backend aliases).
 --
--- Single owner for image.nvim setup (both init.configure_dependencies and
--- ensure_dependencies route here). Idempotent: once setup succeeds a module
--- flag prevents a second image.setup call (double setup errors in image.nvim).
--- Defers to a user-provided lazy.nvim spec with config/opts; respects
--- opts.skip_image.
---
--- @param opts table|nil { skip_image?: boolean, image_backend?: string }
+-- @param opts table|nil merged config
 -- @return boolean ok
 -- @return string status human-readable message/reason
 -- @return table meta { did_setup = boolean, backend?: string, is_supported?: boolean|nil }
 function M.configure_image(opts)
 	vim.validate({ opts = { opts, "table", true } })
 	opts = opts or {}
+	local ok_mod, backend = pcall(require, "pyworks.image.backend")
+	if not ok_mod or type(backend) ~= "table" then
+		return false, "image backend module unavailable: " .. tostring(backend), { did_setup = false }
+	end
+	return backend.configure(opts, image_setup_state)
+end
 
-	if opts.skip_image then
-		return false, "skipped (skip_image)", { did_setup = false }
+local function image_enabled(opts)
+	local image = type(opts.image) == "table" and opts.image or {}
+	if image.enabled ~= nil then
+		return image.enabled ~= false
 	end
-	if configured then
-		return true, "already configured", { did_setup = false }
-	end
+	return not (opts.skip_image == true)
+end
 
-	-- Toolbox repair (TERM=tmux* with a stripped TMUX) alongside the async
-	-- TMUX_PANE resolution. If the pane lookup is still in flight, defer image
-	-- setup until it lands so image.nvim's module-load pane-origin lookup sees
-	-- TMUX_PANE (otherwise it targets the session's active pane).
-	visibility.repair_tmux_env(opts)
-	if visibility.needs_tmux_env_wait() then
-		visibility.when_tmux_ready(function()
-			M.configure_image(opts)
-		end)
-		return true, "waiting for tmux environment", { did_setup = false, pending = true }
+local function transport_enabled(opts)
+	local execution = type(opts.execution) == "table" and opts.execution or {}
+	if execution.transport ~= nil then
+		return execution.transport ~= "none"
 	end
-
-	-- Defer to a user-provided lazy config: if the user wired image.nvim
-	-- through lazy.nvim with their own setup (`config` fn or `opts`), calling
-	-- ours here would pre-empt theirs (and a later double-setup errors out).
-	local lazy_ok, lazy = pcall(require, "lazy.core.config")
-	if lazy_ok and type(lazy) == "table" and type(lazy.plugins) == "table" then
-		for _, spec in pairs(lazy.plugins) do
-			if type(spec) == "table" then
-				local name = spec.name or (spec[1] ~= nil and tostring(spec[1]) or "")
-				if name == "image.nvim" or name:match("image%.nvim$") then
-					if spec.config ~= nil or spec.opts ~= nil then
-						return true, "deferred to lazy config", { did_setup = false }
-					end
-				end
-			end
-		end
-	end
-
-	local load_ok, img = pcall(require, "image")
-	if not load_ok or type(img) ~= "table" then
-		local reason = load_ok and "image.nvim module unavailable" or tostring(img)
-		return false, "image.nvim not loaded: " .. reason, { did_setup = false }
-	end
-	if img.state and img.state.backend then
-		configured = true
-		visibility.attach_image_module(img)
-		return true, "already initialized", { did_setup = false, backend = img.state.backend }
-	end
-	if type(img.setup) ~= "function" then
-		return false, "image.setup unavailable", { did_setup = false }
-	end
-
-	local backend, is_supported, detection_info
-	if opts.image_backend then
-		backend = opts.image_backend
-		is_supported = true
-		detection_info = "Configured backend"
-	else
-		backend, is_supported, detection_info = detect_image_backend()
-	end
-
-	local setup_ok, setup_err = pcall(img.setup, {
-		backend = backend,
-		integrations = {
-			markdown = {
-				enabled = true,
-				clear_in_insert_mode = false,
-				download_remote_images = true,
-				only_render_image_at_cursor = false,
-				filetypes = { "markdown", "vimwiki" },
-			},
-			html = { enabled = false },
-			css = { enabled = false },
-		},
-		max_width = 150,
-		max_height = 40,
-		max_height_window_percentage = math.huge,
-		max_width_window_percentage = math.huge,
-		window_overlap_clear_enabled = true,
-		window_overlap_clear_ft_ignore = { "cmp_menu", "cmp_docs", "" },
-		editor_only_render_when_focused = false,
-		tmux_show_only_in_active_window = true,
-	})
-	if not setup_ok then
-		local err_msg = setup_err and tostring(setup_err) or "unknown error"
-		return false, "setup failed: " .. err_msg, { did_setup = false, backend = backend }
-	end
-
-	configured = true
-	visibility.attach_image_module(img)
-	local status_msg
-	if opts.image_backend then
-		status_msg = string.format("Image.nvim: Configured (%s backend)", backend)
-	else
-		status_msg = string.format("Image.nvim: %s (%s backend)", detection_info, backend)
-	end
-	return true, status_msg, { did_setup = true, backend = backend, is_supported = is_supported }
+	return not (opts.skip_molten == true)
 end
 
 -- Comprehensive dependency check and auto-fix
@@ -221,6 +104,7 @@ function M.ensure_dependencies(opts)
 
 	local issues = {}
 	local actions_taken = {}
+	local capability_warnings = {}
 	local needs_restart = false
 	-- True only when an actual lazy PLUGIN is missing — the only failure
 	-- class ":Lazy sync" can fix (captured by the fix() closures below).
@@ -228,7 +112,7 @@ function M.ensure_dependencies(opts)
 
 	-- Define all required dependencies and their checks (honoring skip_* flags)
 	local dependencies = {}
-	if not opts.skip_molten then
+	if transport_enabled(opts) then
 		table.insert(dependencies, {
 			name = "molten-nvim",
 			check = function()
@@ -263,7 +147,7 @@ function M.ensure_dependencies(opts)
 			end,
 		})
 	end
-	if not opts.skip_jupytext then
+	if opts.skip_jupytext ~= true then
 		table.insert(dependencies, {
 			name = "jupytext CLI",
 			check = function()
@@ -283,7 +167,7 @@ function M.ensure_dependencies(opts)
 			end,
 		})
 	end
-	if not opts.skip_image then
+	if image_enabled(opts) then
 		table.insert(dependencies, {
 			name = "image.nvim",
 			check = function()
@@ -314,10 +198,26 @@ function M.ensure_dependencies(opts)
 				if meta and meta.did_setup then
 					table.insert(actions_taken, status)
 					if meta.is_supported == false then
-						table.insert(
-							issues,
-							"Image rendering may not work in this terminal. Try Kitty, Ghostty, WezTerm, or iTerm2."
-						)
+						-- Terminal capability is NOT a missing dependency: report
+						-- the honest capability verdict + exact fixes instead of
+						-- blaming :Lazy sync or recommending iTerm2 (v0.4.1 bug).
+						local ok_cap, capability = pcall(require, "pyworks.image.capability")
+						if ok_cap and type(capability) == "table" and type(capability.evaluate) == "function" then
+							local verdict = capability.evaluate({
+								env = capability.env_snapshot(),
+								config = opts,
+								image_available = true,
+								magick_available = true,
+							})
+							local msg = "Pyworks: " .. capability.headline(verdict)
+							if verdict.reason then
+								msg = msg .. "\n- " .. tostring(verdict.reason)
+							end
+							for _, fix in ipairs(verdict.fixes or {}) do
+								msg = msg .. "\n- Fix: " .. tostring(fix)
+							end
+							capability_warnings[#capability_warnings + 1] = msg
+						end
 					end
 				end
 				return true
@@ -361,6 +261,9 @@ function M.ensure_dependencies(opts)
 				.. "   This is only needed once after initial installation"
 			vim.notify(restart_msg, vim.log.levels.WARN)
 		end, 200)
+	end
+	for _, warning in ipairs(capability_warnings) do
+		vim.notify(warning, vim.log.levels.WARN)
 	end
 	-- Silent when everything is working (no notification)
 

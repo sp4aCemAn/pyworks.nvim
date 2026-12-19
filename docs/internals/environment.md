@@ -85,6 +85,18 @@ when a filepath is given (global last-good wins across buffers; the Molten
 rhost uses the global). Tests must not leak `VIRTUAL_ENV` into this path
 (test/ENVIRONMENT_PLAN.md).
 
+## Project-venv matplotlib probe (image/capability.lua)
+
+`:checkhealth pyworks` ("Graph & image output"), `:PyworksDiagnostics` and
+`:PyworksCapabilities` report whether the project venv's python can import
+`matplotlib` + `matplotlib_inline`. The probe resolves the configured
+`python.preferred_venv_name` venv python (`bin/python3`/`bin/python`), runs
+`utils.async_system_call({python, "-c", "import matplotlib, matplotlib_inline"})`
+with a 10 s timeout (never blocks the UI thread), caches the result
+(installed/missing/no_venv/error/pending), and exposes it via
+`capability.probe_matplotlib` / `ensure_matplotlib_probe`. A pending result
+says so rather than pretending success.
+
 ## Invariants
 
 - Every subprocess path from this module passes argv **lists** through

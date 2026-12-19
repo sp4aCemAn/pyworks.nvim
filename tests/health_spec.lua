@@ -222,4 +222,67 @@ describe("health", function()
 		assert.is_truthy(infos:match("window_overlap_clear_enabled=true"))
 		assert.is_truthy(infos:match("tmux_show_only_in_active_window=true"))
 	end)
+
+	it("reports the same capability verdict/fixes and matplotlib status as capability.get", function()
+		local saved_cap = package.loaded["pyworks.image.capability"]
+		local verdict = {
+			schema = "pyworks.capabilities/1",
+			level = "degraded",
+			backend = "kitty",
+			terminal = "ghostty",
+			multiplexer = "tmux",
+			reason = "tmux: allow-passthrough off",
+			fixes = { "set -g allow-passthrough on", "set -g focus-events on" },
+			image_enabled = true,
+			configured_backend = "auto",
+			headless = false,
+			image_available = true,
+			magick_available = true,
+			matplotlib = { status = "missing", python = "/proj/.venv/bin/python3" },
+		}
+		package.loaded["pyworks.image.capability"] = {
+			ensure_matplotlib_probe = function()
+				return verdict.matplotlib
+			end,
+			get = function()
+				return verdict
+			end,
+			headline = function(r)
+				return string.format(
+					"Image capability: %s (backend=%s, terminal=%s, multiplexer=%s)",
+					r.level,
+					r.backend,
+					r.terminal,
+					r.multiplexer
+				)
+			end,
+			format_matplotlib = function()
+				return "Matplotlib in project venv: MISSING (/proj/.venv/bin/python3) — install with `pip install matplotlib`"
+			end,
+		}
+		local ok, err = pcall(health.check)
+		package.loaded["pyworks.image.capability"] = saved_cap
+		assert.is_true(ok, tostring(err))
+
+		local warned = table.concat(messages("warn"), "\n")
+		assert.is_truthy(
+			warned:match("Image capability: degraded %(backend=kitty, terminal=ghostty, multiplexer=tmux%)")
+		)
+		assert.is_truthy(warned:match("tmux: allow%-passthrough off"))
+		local advice_lines = {}
+		for _, args in ipairs(calls.warn) do
+			if type(args[2]) == "table" then
+				for _, line in ipairs(args[2]) do
+					table.insert(advice_lines, tostring(line))
+				end
+			end
+		end
+		local advice = table.concat(advice_lines, "\n")
+		assert.is_truthy(advice:match("set %-g allow%-passthrough on"))
+		assert.is_truthy(advice:match("set %-g focus%-events on"))
+		assert.is_truthy(advice:match("pip install matplotlib"))
+		-- Section heading is the shared "Graph & image output" section.
+		local starts = table.concat(messages("start"), "\n")
+		assert.is_truthy(starts:match("Graph & image output"))
+	end)
 end)

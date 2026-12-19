@@ -874,8 +874,11 @@ function M.register_debug_commands()
 	end, { desc = "Debug: dump all extmarks to see Molten output format" })
 end
 
--- Global (non-filetype-gated) keymaps. Bound once, from setup().
-function M.setup_global_keymaps()
+-- Global (non-filetype-gated) keymaps. Bound once, from setup() with the
+-- merged/normalized config (optional for direct callers/tests).
+function M.setup_global_keymaps(opts)
+	vim.validate({ opts = { opts, "table", true } })
+	opts = opts or {}
 	safe_set(
 		"n",
 		lhs("install_missing", "<leader>pi"),

@@ -64,6 +64,7 @@ describe("integration", function()
 				"PyworksFormatMarkdownCell",
 				"PyworksDebugExtmarks",
 				"PyworksOutputDebug",
+				"PyworksCapabilities",
 				"PyworksReloadNotebook",
 			}
 
@@ -155,6 +156,9 @@ describe("integration", function()
 				"pyworks.dependencies",
 				"pyworks.notebook.output_debug",
 				"pyworks.image.visibility",
+				"pyworks.image.capability",
+				"pyworks.image.backend",
+				"pyworks.core.output_surface",
 			}
 
 			for _, mod in ipairs(modules) do
@@ -1108,6 +1112,38 @@ describe("integration", function()
 			assert.is_true(ok_json, "PyworksOutputDebug json failed: " .. tostring(err_json))
 			local decoded = vim.json.decode(table.concat(notices, "\n"))
 			assert.equals("pyworks.output_debug/1", decoded.schema)
+		end)
+	end)
+
+	describe("PyworksCapabilities command", function()
+		it("reports a human verdict and a json capability report", function()
+			pyworks.setup()
+			local notices = {}
+			local orig_notify = vim.notify
+			vim.notify = function(msg)
+				table.insert(notices, tostring(msg))
+			end
+			local ok, err = pcall(vim.cmd, "PyworksCapabilities")
+			vim.notify = orig_notify
+			assert.is_true(ok, "PyworksCapabilities failed: " .. tostring(err))
+			local output = table.concat(notices, "\n")
+			assert.is_truthy(output:match("Pyworks capabilities %(pyworks%.capabilities/1%)"))
+			assert.is_truthy(output:match("Image capability:"))
+
+			notices = {}
+			vim.notify = function(msg)
+				table.insert(notices, tostring(msg))
+			end
+			local ok_json, err_json = pcall(vim.cmd, "PyworksCapabilities json")
+			vim.notify = orig_notify
+			assert.is_true(ok_json, "PyworksCapabilities json failed: " .. tostring(err_json))
+			local decoded = vim.json.decode(table.concat(notices, "\n"))
+			assert.equals("pyworks.capabilities/1", decoded.schema)
+			assert.is_string(decoded.level)
+			assert.is_string(decoded.backend)
+			assert.is_string(decoded.terminal)
+			assert.is_string(decoded.multiplexer)
+			assert.is_table(decoded.fixes)
 		end)
 	end)
 end)

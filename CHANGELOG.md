@@ -6,6 +6,44 @@ All notable changes to pyworks.nvim will be documented in this file.
 
 ### Added
 
+- **Config schema + honest capability reporting (Slice 2)**: new normalized
+  sections `image` (`enabled`, `backend`, `overlap_clear`,
+  `tmux_active_window_only`, `tmux_poll_ms`, `tmux_toolbox_repair`,
+  `max_width`/`max_height`), `output` (per-kind `surfaces`
+  `text`/`error`/`image`, `inline`, shared `float` + per-kind options,
+  opt-in `panel` default-disabled, `artifacts`, `stale_on_edit`), `execution`
+  (`transport`, timeout/polling/ready-hook options) and `ui.cell_header`
+  (`bold` + per-state colors as hex/attrs/`{link}`). Invalid values warn with
+  the dotted key and fall back to defaults before any consumer sees merged
+  config; cross-field rules gate Molten-era non-inline text, split on
+  `output.panel.enabled`, and text/image float on `output.float.enabled`.
+  Legacy aliases migrate with a notice and new keys win: `image_backend` →
+  `image.backend`, `skip_image` → `image.enabled`, `skip_molten` →
+  `execution.transport`, `molten.virt_text_max_lines` →
+  `output.inline.max_text_lines`; dead `auto_detect` removed.
+- **`:PyworksCapabilities [json]`** + shared capability verdict
+  (`image/capability.lua`/`image/backend.lua`): one `full`/`degraded`/`none`
+  decision for terminal, multiplexer, backend, ImageMagick and headless, with
+  exact fixes (`set -g allow-passthrough on`, `set -g focus-events on`,
+  install ImageMagick, terminal/sixel hints), shown identically by
+  `:checkhealth pyworks` ("Graph & image output") and `:PyworksDiagnostics`.
+  Includes an async matplotlib-in-project-venv probe. Unsupported terminals
+  are no longer reported as "Missing dependencies … :Lazy sync" and iTerm2 is
+  never recommended. image.nvim setup moved out of `dependencies.configure_image`
+  into the single-owner `image/backend.lua` wrapper.
+- **Pure per-kind output surface resolver** (`core/output_surface.lua`):
+  `{configured, resolved, reason}` per kind (default/configured, transport
+  limitation, opt-in disabled, panel renderer unavailable, headless,
+  capability none); `notebook/presentation.lua` now routes through it instead
+  of reading config fields ad hoc.
+- **Configurable cell header highlights** (`ui.cell_header`): canonical
+  `PyworksCellHeader<State>` groups for all nine states
+  (`idle/queued/running/success/error/timeout/interrupted/stale/partial`) with
+  colorscheme defaults (`DiagnosticOk/Error/Warn/Info`, `Comment`) and legacy
+  background-dependent hex fallback; `PyworksCellNumberUnrun/Executed` remain
+  as attribute aliases. `ui.setup_cell_highlights()` is the single owner
+  (applied from `setup()`, re-applied on `ColorScheme`/`OptionSet background`);
+  `number_cells` uses O(1) group lookups and labels raw cells `raw`.
 - **`:PyworksOutputDebug` placement-and-visibility inspector**: dumps the
   current cell's `molten-extmarks`/`pyworks_output` extmarks on its anchor
   rows, every image.nvim image object (`id`, `geometry`, `rendered_geometry`,
@@ -66,6 +104,12 @@ All notable changes to pyworks.nvim will be documented in this file.
 
 ### Fixed
 
+- **Raw config no longer leaks to dependency/visibility/keymap consumers
+  (eval F10)**: `setup()` passes only the merged, validated and normalized
+  config to `dependencies.setup`, `configure_dependencies`,
+  `configure_image`/`image.backend`, `visibility.setup`, molten-global defaults
+  and keymap setup; legacy aliases are resolved before any consumer sees the
+  config.
 - **Inline figures no longer persist across tmux windows**: pyworks now owns the
   image visibility policy independently of who called `image.setup` (its own
   defaults or a user lazy.nvim spec) — figures are cleared on
@@ -179,6 +223,11 @@ All notable changes to pyworks.nvim will be documented in this file.
 
 ### Changed
 
+- **Image visibility/tmux settings now come from the merged `image` schema**
+  (`image.tmux_poll_ms`, `image.tmux_toolbox_repair`, `image.overlap_clear`,
+  `image.tmux_active_window_only`), and the dead top-level `auto_detect`
+  option is removed from defaults/docs (legacy `image_backend`, `skip_image`,
+  `skip_molten` keys are deprecated aliases for one release).
 - **Default keymaps reorganized to avoid prefix collisions**: insert-markdown
   moved from `<leader>jma`/`<leader>jmb` to `<leader>jA`/`<leader>jB`, and the
   `<leader>jfm` format alias was removed (it shadowed `<leader>jf` fold toggle).

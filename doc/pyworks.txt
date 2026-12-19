@@ -37,7 +37,9 @@ Required:
 
 Optional:
 - uv (10-100x faster package management than pip)
-- Kitty or Ghostty terminal (for inline image display)
+- Kitty, Ghostty or WezTerm terminal (for inline image display;
+  tmux needs `set -g allow-passthrough on`, and ImageMagick `magick`)
+- ImageMagick (`magick`) for image.nvim's default image processor
 
 ==============================================================================
 3. INSTALLATION                                         *pyworks-installation*
@@ -191,7 +193,18 @@ ENVIRONMENT MANAGEMENT~
 
 *:PyworksDiagnostics*
     Run comprehensive diagnostics
-    Shows venv status, Python host, plugins, cache
+    Shows venv status, Python host, plugins, output surfaces/capability, cache
+
+*:PyworksCapabilities* [json]
+    Report the graph/image capability verdict (full/degraded/none) for the
+    terminal, multiplexer, backend and ImageMagick with exact fixes, resolved
+    output surfaces, and the async project-venv matplotlib probe. `json`
+    emits the machine-readable report. Same verdict as :checkhealth pyworks
+    ("Graph & image output") and :PyworksDiagnostics.
+
+*:PyworksOutputDebug* [json]
+    Dump extmarks in both output namespaces on the current cell, image.nvim
+    objects, expected top row and the captured tmux visibility state.
 
 *:PyworksHelp*
     Show all Pyworks commands and keymaps
@@ -317,17 +330,68 @@ All settings are optional. Here are the available options with their defaults:
                                     --   folded (code cells stay expanded)
       },
 
-      -- Auto-detection
-      auto_detect = true,  -- Automatically detect and setup on file open
-
       -- Image rendering (for inline plots)
-      image_backend = "kitty",  -- "kitty" or "ueberzug"
+      image = {
+        enabled = true,
+        backend = "auto",               -- "auto"|"kitty"|"sixel"|"ueberzug"|"none"
+        overlap_clear = true,
+        tmux_active_window_only = true,
+        tmux_poll_ms = 500,
+        tmux_toolbox_repair = "auto",   -- derive stripped TMUX/TMUX_PANE
+        max_width = 150,
+        max_height = 40,
+      },
 
-      -- Skip auto-configuration of specific features (all default to false)
-      skip_molten = false,    -- Skip Molten configuration
+      -- Output surfaces (per-kind; inline is a first-class option)
+      output = {
+        surfaces = {
+          text = "inline",              -- "inline"|"float"|"split"|"none"
+          error = "float",              -- "inline"|"float"|"split"|"notify"|"none"
+          image = "inline",             -- "inline"|"placeholder"|"float"|"split"|"none"
+        },
+        inline = { mode = "reserve", max_text_lines = 500, max_height = 30,
+                   max_height_pct = 60, max_width = 0, min_height = 4,
+                   max_figures = 3, caption = true },
+        float = { enabled = true, focus = "manual", auto_close = true,
+                  wrap = true, border = "rounded", width = 80,
+                  max_width_pct = 90, max_height = 20, max_height_pct = 50,
+                  error = { mode = "on-error", history = true },
+                  text = { auto_open = "off" },
+                  image = { auto_open = "off" } },
+        panel = { enabled = false, kind = "split", position = "right", size = 60,
+                  auto_open = "never", focus = false, figures = "thumbnails",
+                  wrap = true, border = "rounded", width = 80,
+                  max_width_pct = 90, max_height = 20, max_height_pct = 50 },
+        artifacts = { enabled = true, dir = nil, keep_history = false },
+        stale_on_edit = true,
+      },
+
+      execution = {
+        transport = "auto",             -- "auto"|"molten"|"none"
+        cell_timeout_ms = 30000,
+        on_timeout = "continue",        -- "continue"|"interrupt"
+        abort_run_all_on_repeat = true,
+        auto_init = true,
+        ready_hook = "pandas_width",
+        poll_interval_ms = 100,
+      },
+
+      ui = {
+        cell_header = {
+          bold = true,
+          -- colors.<state> = nil | "#RRGGBB" |
+          --   { fg, bg, bold, italic, underline } | { link = "HighlightGroup" }
+          -- states: idle queued running success error timeout interrupted stale partial
+          colors = {},
+        },
+      },
+
+      -- Skip auto-configuration of specific features
       skip_jupytext = false,  -- Skip jupytext setup (set true if using jupytext.nvim)
-      skip_image = false,     -- Skip image.nvim configuration
       skip_keymaps = false,   -- Skip keymap setup (define your own)
+      -- Legacy aliases (one-release notice; new keys win):
+      -- image_backend -> image.backend, skip_image -> image.enabled=false,
+      -- skip_molten -> execution.transport="none"
 
       -- Remap any default binding by action id, or disable with false.
       -- Defaults are prefix-free so none wait on 'timeoutlen'.
@@ -372,8 +436,10 @@ Q: "jupytext.nvim detected" warning
 A: Pyworks now handles notebooks directly. Either remove jupytext.nvim from
    your config, or set `skip_jupytext = true` if you prefer jupytext.nvim.
 
-Q: Images open in external viewer
-A: Fixed by default. Ensure using Kitty or Ghostty terminal
+Q: Images open in external viewer / don't render inline
+A: Run |:PyworksCapabilities| (or :checkhealth pyworks "Graph & image output")
+   for the exact verdict and fix. Kitty, Ghostty and WezTerm are supported;
+   tmux needs `set -g allow-passthrough on`; install ImageMagick (`magick`).
 
 Q: Matplotlib opens external window
 A: Don't use plt.show(). Just create plot and Molten captures it
@@ -442,6 +508,8 @@ Plugin          Purpose                 Required
 ---------------------------------------------------------
 molten-nvim     Code execution          Yes (for notebooks)
 image.nvim      Display plots inline    Yes (for plots)
+ImageMagick     magick processor        Recommended (default processor)
+                (`magick`)
 
 Note: pyworks.nvim handles .ipynb files directly using the jupytext CLI
 (automatically installed as a Python package). No jupytext.nvim required.
