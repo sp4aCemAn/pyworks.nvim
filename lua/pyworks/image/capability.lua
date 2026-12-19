@@ -44,6 +44,17 @@ local function lower(value)
 	return value:lower()
 end
 
+local function default_executable(name)
+	if type(vim.fn.executable) ~= "function" then
+		return 0
+	end
+	local ok, code = pcall(vim.fn.executable, name)
+	if ok then
+		return code
+	end
+	return 0
+end
+
 local function add_fix(fixes, fix)
 	if not fix then
 		return
@@ -146,9 +157,17 @@ function M.detect_backend(env, opts)
 		env = { env, "table", true },
 		opts = { opts, "table", true },
 	})
-	opts = opts or {}
-	if env == nil then
+	local live = env == nil
+	if live then
 		env = M.env_snapshot()
+	end
+	opts = opts or {}
+	if live and opts.executable == nil then
+		-- Live callers (backend.configure / dependencies) get the real PATH
+		-- probe so ueberzug on X11/Wayland is discoverable. Pure callers pass
+		-- an env table and stay free of vim.fn.executable side effects unless
+		-- they inject opts.executable/ueberzug_available explicitly.
+		opts = vim.tbl_extend("force", opts, { executable = default_executable })
 	end
 	local terminal = M.detect_terminal(env)
 	local multiplexer = M.detect_multiplexer(env, opts.tmux)
@@ -221,6 +240,8 @@ function M.evaluate(input)
 		image_available = image_available,
 		magick_available = magick_available,
 		headless = headless,
+		supported = false,
+		info = terminal_info(terminal, multiplexer),
 		reason = nil,
 		fixes = {},
 		tmux_details = {
@@ -283,6 +304,7 @@ function M.evaluate(input)
 			or terminal_info(terminal, multiplexer)
 	end
 	report.backend = backend
+	report.supported = supported
 
 	local degraded_reason = nil
 
@@ -390,17 +412,6 @@ local function image_module_available()
 	return ok and type(mod) == "table"
 end
 
-local function default_executable(name)
-	if type(vim.fn.executable) ~= "function" then
-		return 0
-	end
-	local ok, code = pcall(vim.fn.executable, name)
-	if ok then
-		return code
-	end
-	return 0
-end
-
 -- Pure-ish live report for health/diagnostics/capabilities command.
 --- opts: { config?, env?, tmux?, headless?, image_available?, magick_available?,
 ---   backend?, panel_available?, executable?, matplotlib? }
@@ -480,8 +491,11 @@ end
 -- Async matplotlib-in-project-venv probe ------------------------------------
 
 local matplotlib_state = { status = "pending", detail = "not probed yet" }
+local matplotlib_cache_key = nil
 local matplotlib_in_flight = false
+local matplotlib_inflight_key = nil
 local matplotlib_waiters = {}
+local matplotlib_pending = {}
 
 local function copy_matplotlib_state()
 	local copy = {}
@@ -491,23 +505,38 @@ local function copy_matplotlib_state()
 	return copy
 end
 
-local function finish_matplotlib(result, waiters)
+local finish_matplotlib
+local start_matplotlib_probe
+
+finish_matplotlib = function(result, key)
 	matplotlib_state = result
+	matplotlib_cache_key = key
 	matplotlib_in_flight = false
+	matplotlib_inflight_key = nil
+	local waiters = matplotlib_waiters
 	matplotlib_waiters = {}
-	for _, cb in ipairs(waiters or {}) do
+	for _, cb in ipairs(waiters) do
 		pcall(cb, copy_matplotlib_state())
+	end
+	if #matplotlib_pending > 0 and not matplotlib_in_flight then
+		local next_probe = table.remove(matplotlib_pending, 1)
+		if next_probe.key ~= key then
+			matplotlib_state = { status = "pending", detail = "not probed yet" }
+			matplotlib_cache_key = next_probe.key
+		end
+		matplotlib_waiters = next_probe.waiters
+		start_matplotlib_probe(next_probe.opts, next_probe.key, next_probe.python)
 	end
 end
 
 local function resolve_venv_python(opts)
 	opts = opts or {}
 	if type(opts.python) == "string" and opts.python ~= "" then
-		return opts.python
+		return opts.python, opts.venv_path
 	end
+	local venv_path = opts.venv_path
 	local candidates = {}
 	do
-		local venv_path = opts.venv_path
 		if type(venv_path) ~= "string" or venv_path == "" then
 			local preferred = ".venv"
 			local ok, pyworks = pcall(require, "pyworks")
@@ -542,10 +571,86 @@ local function resolve_venv_python(opts)
 	for _, path in ipairs(candidates) do
 		local code = executable(path)
 		if code == 1 or code == true then
-			return path
+			return path, venv_path
 		end
 	end
-	return nil
+	return nil, venv_path
+end
+
+-- Cache identity is the selected python (or the venv path when none exists),
+-- so switching project/venv invalidates a cached probe result.
+local function resolve_probe_target(opts)
+	local python, venv_path = resolve_venv_python(opts)
+	if python then
+		return python, python
+	end
+	return "no_venv:" .. tostring(venv_path or ""), nil
+end
+
+start_matplotlib_probe = function(opts, key, python)
+	matplotlib_in_flight = true
+	matplotlib_inflight_key = key
+	if not python then
+		vim.schedule(function()
+			if matplotlib_inflight_key == key then
+				finish_matplotlib({
+					status = "no_venv",
+					detail = "project virtual environment python not found",
+				}, key)
+			end
+		end)
+		return
+	end
+	local ok_utils, utils = pcall(require, "pyworks.utils")
+	if not ok_utils or type(utils) ~= "table" or type(utils.async_system_call) ~= "function" then
+		vim.schedule(function()
+			if matplotlib_inflight_key == key then
+				finish_matplotlib({
+					status = "error",
+					python = python,
+					detail = "async system probe unavailable",
+				}, key)
+			end
+		end)
+		return
+	end
+	local ok_call, err = pcall(utils.async_system_call, {
+		python,
+		"-c",
+		"import matplotlib, matplotlib_inline",
+	}, function(success, stdout, stderr)
+		if matplotlib_inflight_key ~= key then
+			return
+		end
+		local result
+		if success == true then
+			result = {
+				status = "installed",
+				python = python,
+				detail = "matplotlib and matplotlib_inline importable",
+			}
+		else
+			local text = (stderr ~= "" and stderr) or (stdout ~= "" and stdout) or "import failed"
+			text = vim.trim(tostring(text):gsub("%s+", " "))
+			result = {
+				status = "missing",
+				python = python,
+				detail = text,
+			}
+		end
+		finish_matplotlib(result, key)
+	end, { timeout = 10000 })
+	if not ok_call then
+		vim.schedule(function()
+			if matplotlib_inflight_key == key then
+				finish_matplotlib({
+					status = "error",
+					python = python,
+					detail = tostring(err),
+				}, key)
+			end
+		end)
+	end
 end
 
 --- Probe whether the project venv can import matplotlib/matplotlib_inline.
@@ -558,82 +663,59 @@ function M.probe_matplotlib(opts, callback)
 		callback = { callback, "function", true },
 	})
 	opts = opts or {}
-	local waiters = {}
-	if type(callback) == "function" then
-		waiters[#waiters + 1] = callback
-	end
+	local key, python = resolve_probe_target(opts)
 	if matplotlib_in_flight then
-		matplotlib_waiters[#matplotlib_waiters + 1] = function(result)
+		if key == matplotlib_inflight_key then
 			if type(callback) == "function" then
-				pcall(callback, result)
+				matplotlib_waiters[#matplotlib_waiters + 1] = callback
+			end
+			return true
+		end
+		local queued
+		for _, entry in ipairs(matplotlib_pending) do
+			if entry.key == key then
+				queued = entry
+				break
 			end
 		end
-		return true
-	end
-	matplotlib_in_flight = true
-	local python = resolve_venv_python(opts)
-	if not python then
-		vim.schedule(function()
-			finish_matplotlib({
-				status = "no_venv",
-				detail = "project virtual environment python not found",
-			}, waiters)
-		end)
-		return true
-	end
-	local ok_utils, utils = pcall(require, "pyworks.utils")
-	if not ok_utils or type(utils) ~= "table" or type(utils.async_system_call) ~= "function" then
-		vim.schedule(function()
-			finish_matplotlib({
-				status = "error",
-				python = python,
-				detail = "async system probe unavailable",
-			}, waiters)
-		end)
-		return true
-	end
-	local ok_call, err = pcall(utils.async_system_call, {
-		python,
-		"-c",
-		"import matplotlib, matplotlib_inline",
-	}, function(success, stdout, stderr)
-		local result
-		if success == true then
-			result = {
-				status = "installed",
-				python = python,
-				detail = "matplotlib and matplotlib_inline importable",
-			}
-		else
-			local text = (stderr ~= "" and stderr) or (stdout ~= "" and stdout) or "import failed"
-			text = vim.trim(text:gsub("%s+", " "))
-			result = {
-				status = "missing",
-				python = python,
-				detail = text,
-			}
+		if not queued then
+			queued = { opts = opts, key = key, python = python, waiters = {} }
+			matplotlib_pending[#matplotlib_pending + 1] = queued
 		end
-		finish_matplotlib(result, waiters)
-	end, { timeout = 10000 })
-	if not ok_call then
-		vim.schedule(function()
-			finish_matplotlib({
-				status = "error",
-				python = python,
-				detail = tostring(err),
-			}, waiters)
-		end)
+		if type(callback) == "function" then
+			queued.waiters[#queued.waiters + 1] = callback
+		end
+		return true
 	end
+	if type(callback) == "function" then
+		matplotlib_waiters[#matplotlib_waiters + 1] = callback
+	end
+	start_matplotlib_probe(opts, key, python)
 	return true
 end
 
---- Start the probe once (no-op while in flight / once resolved) and return
---- the current cached status snapshot.
+--- Start the probe once (no-op while in flight / once resolved for the same
+--- python/venv target) and return the current cached status snapshot.
 function M.ensure_matplotlib_probe(opts)
 	vim.validate({ opts = { opts, "table", true } })
 	opts = opts or {}
-	if matplotlib_state.status == "pending" and not matplotlib_in_flight then
-		M.probe_matplotlib(opts)
+	local key, python = resolve_probe_target(opts)
+	if matplotlib_in_flight then
+		if key ~= matplotlib_inflight_key then
+			if matplotlib_cache_key ~= key then
+				matplotlib_state = { status = "pending", detail = "not probed yet" }
+			end
+			M.probe_matplotlib(opts)
+		end
+		return M.get_matplotlib_status()
+	end
+	if matplotlib_cache_key ~= nil and matplotlib_cache_key ~= key then
+		matplotlib_state = { status = "pending", detail = "not probed yet" }
+		matplotlib_cache_key = key
+	end
+	if matplotlib_state.status == "pending" then
+		matplotlib_cache_key = key
+		start_matplotlib_probe(opts, key, python)
 	end
 	return M.get_matplotlib_status()
 end
@@ -777,11 +859,15 @@ end
 -- Test hooks
 M._reset_matplotlib_probe = function()
 	matplotlib_state = { status = "pending", detail = "not probed yet" }
+	matplotlib_cache_key = nil
 	matplotlib_in_flight = false
+	matplotlib_inflight_key = nil
 	matplotlib_waiters = {}
+	matplotlib_pending = {}
 end
 M._set_matplotlib_state = function(state)
 	matplotlib_state = state or { status = "pending", detail = "not probed yet" }
+	matplotlib_cache_key = nil
 end
 
 return M

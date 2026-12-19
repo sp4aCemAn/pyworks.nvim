@@ -10,31 +10,54 @@ describe("dependencies", function()
 		dependencies = require("pyworks.dependencies")
 	end)
 
-	-- Backend detection reads env vars at call time; pin the ones the
-	-- function consults so the host terminal cannot leak into results.
+	-- Backend/capability detection reads env vars at call time; pin every
+	-- input (including TERM/ZELLIJ/WAYLAND/TMUX_PANE) in every test so a
+	-- host shell (TERM=xterm-kitty|ghostty|tmux-256color) cannot leak in.
 	local ENV_KEYS = {
+		"TERM",
+		"TERM_PROGRAM",
 		"KITTY_WINDOW_ID",
 		"WEZTERM_PANE",
 		"ITERM_SESSION_ID",
 		"GHOSTTY_RESOURCES_DIR",
 		"DISPLAY",
+		"WAYLAND_DISPLAY",
 		"TMUX",
-		"TERM_PROGRAM",
+		"TMUX_PANE",
+		"TMUX_TMPDIR",
+		"ZELLIJ",
+		"ZELLIJ_SESSION_NAME",
 	}
 	local saved_env = {}
+	local env_saved = false
 
 	local function pin_env(t)
+		if not env_saved then
+			env_saved = true
+			for _, key in ipairs(ENV_KEYS) do
+				saved_env[key] = vim.env[key]
+			end
+		end
+		t = t or {}
 		for _, key in ipairs(ENV_KEYS) do
-			saved_env[key] = vim.env[key]
 			vim.env[key] = t[key] -- nil clears
 		end
 	end
 
 	local function restore_env()
+		if not env_saved then
+			return
+		end
 		for _, key in ipairs(ENV_KEYS) do
 			vim.env[key] = saved_env[key]
 		end
+		saved_env = {}
+		env_saved = false
 	end
+
+	before_each(function()
+		pin_env({})
+	end)
 
 	after_each(function()
 		restore_env()
@@ -239,9 +262,17 @@ describe("dependencies (configure/fix/health semantics)", function()
 				ITERM_SESSION_ID = vim.env.ITERM_SESSION_ID,
 				GHOSTTY_RESOURCES_DIR = vim.env.GHOSTTY_RESOURCES_DIR,
 				DISPLAY = vim.env.DISPLAY,
+				WAYLAND_DISPLAY = vim.env.WAYLAND_DISPLAY,
 				TMUX = vim.env.TMUX,
+				TMUX_PANE = vim.env.TMUX_PANE,
+				TMUX_TMPDIR = vim.env.TMUX_TMPDIR,
+				ZELLIJ = vim.env.ZELLIJ,
+				ZELLIJ_SESSION_NAME = vim.env.ZELLIJ_SESSION_NAME,
 			},
 		}
+		for key in pairs(saved.env) do
+			vim.env[key] = nil
+		end
 
 		utils_stub = {
 			is_plugin_installed = function()
@@ -316,6 +347,142 @@ describe("dependencies (configure/fix/health semantics)", function()
 			assert.is_true(cfg.window_overlap_clear_enabled)
 			assert.is_false(cfg.editor_only_render_when_focused)
 			assert.is_true(cfg.tmux_show_only_in_active_window)
+		end)
+
+		it("forwards image option overrides (overlap_clear, tmux_active_window_only, max_width/max_height)", function()
+			local ok, _status, meta = dependencies.configure_image({
+				image = {
+					backend = "kitty",
+					overlap_clear = false,
+					tmux_active_window_only = false,
+					max_width = 123,
+					max_height = 27,
+				},
+			})
+			assert.is_true(ok)
+			assert.is_true(meta.did_setup)
+			local cfg = setup_calls[1]
+			assert.equals(123, cfg.max_width)
+			assert.equals(27, cfg.max_height)
+			assert.is_false(cfg.window_overlap_clear_enabled)
+			assert.is_false(cfg.tmux_show_only_in_active_window)
+		end)
+
+		it("treats image.backend=none as a clean disabled skip", function()
+			local ok, status, meta = dependencies.configure_image({ image = { backend = "none" } })
+			assert.is_true(ok)
+			assert.is_false(meta.did_setup)
+			assert.is_true(meta.disabled)
+			assert.equals("none", meta.backend)
+			assert.is_truthy(status:match("skipped"))
+			assert.is_truthy(status:match("image%.backend = none"))
+			assert.equals(0, #setup_calls)
+		end)
+
+		it("treats legacy image_backend=none the same way", function()
+			local ok, status, meta = dependencies.configure_image({ image_backend = "none" })
+			assert.is_true(ok)
+			assert.is_false(meta.did_setup)
+			assert.is_true(meta.disabled)
+			assert.is_truthy(status:match("image%.backend = none"))
+			assert.equals(0, #setup_calls)
+		end)
+
+		it("skips backend none before tmux toolbox repair", function()
+			vim.env.TERM = "tmux-256color"
+			vim.env.TMUX = nil
+			vim.env.TMUX_TMPDIR = nil
+			local ok, status, meta = dependencies.configure_image({ image = { backend = "none" } })
+			assert.is_true(ok)
+			assert.is_false(meta.did_setup)
+			assert.is_truthy(status:match("none"))
+			assert.is_nil(vim.env.TMUX, "backend none must skip before toolbox repair")
+			assert.equals(0, #setup_calls)
+		end)
+
+		it("honors image.tmux_toolbox_repair=false without repairing TMUX", function()
+			vim.env.TERM = "tmux-256color"
+			vim.env.TMUX = nil
+			vim.env.TMUX_PANE = nil
+			vim.env.TMUX_TMPDIR = nil
+			local visibility = require("pyworks.image.visibility")
+			assert.is_false(visibility.needs_tmux_env_wait())
+			local ok, _status, meta = dependencies.configure_image({
+				image = { backend = "kitty", tmux_toolbox_repair = false },
+			})
+			assert.is_true(ok)
+			assert.is_true(meta.did_setup)
+			assert.is_nil(vim.env.TMUX, "repair disabled must leave TMUX untouched")
+			assert.equals(1, #setup_calls)
+		end)
+
+		it("aligns explicit kitty on iTerm2 with the degraded capability verdict", function()
+			vim.env.TERM_PROGRAM = "iTerm.app"
+			vim.env.ITERM_SESSION_ID = "w0t0p0"
+			local ok, _status, meta = dependencies.configure_image({ image = { backend = "kitty" } })
+			assert.is_true(ok)
+			assert.equals("kitty", meta.backend)
+			assert.is_false(meta.is_supported)
+			assert.equals("degraded", meta.level)
+			assert.is_truthy(tostring(meta.reason or ""):match("iTerm2"))
+			local capability = require("pyworks.image.capability")
+			local verdict = capability.evaluate({
+				env = capability.env_snapshot(),
+				image = { enabled = true, backend = "kitty" },
+				backend = "kitty",
+				headless = false,
+				image_available = true,
+				magick_available = true,
+			})
+			assert.equals(verdict.level, meta.level)
+			assert.equals(verdict.supported, meta.is_supported)
+		end)
+
+		it(
+			"keeps explicit kitty-on-unknown-terminal, sixel and ueberzug consistent with the capability verdict",
+			function()
+				for _, name in ipairs({ "kitty", "sixel", "ueberzug" }) do
+					package.loaded["pyworks.dependencies"] = nil
+					dependencies = require("pyworks.dependencies")
+					setup_calls = {}
+					local ok, _status, meta = dependencies.configure_image({ image = { backend = name } })
+					assert.is_true(ok)
+					assert.is_true(meta.did_setup)
+					assert.equals(name, meta.backend)
+					assert.equals(name, setup_calls[1].backend)
+					assert.is_true(meta.is_supported)
+					local capability = require("pyworks.image.capability")
+					local verdict = capability.evaluate({
+						env = capability.env_snapshot(),
+						image = { enabled = true, backend = name },
+						backend = name,
+						headless = false,
+						image_available = true,
+						magick_available = true,
+					})
+					assert.equals(verdict.level, meta.level)
+					assert.equals(verdict.supported, meta.is_supported)
+				end
+			end
+		)
+
+		it("auto-selects live ueberzug on X11/Wayland when installed", function()
+			vim.env.TERM = "xterm-256color"
+			vim.env.DISPLAY = ":0"
+			local orig_exec = vim.fn.executable
+			vim.fn.executable = function(name)
+				if name == "ueberzugpp" or name == "magick" then
+					return 1
+				end
+				return 0
+			end
+			local ok_call, ok, _status, meta = pcall(dependencies.configure_image, { image = { backend = "auto" } })
+			vim.fn.executable = orig_exec
+			assert.is_true(ok_call)
+			assert.is_true(ok)
+			assert.equals("ueberzug", setup_calls[1].backend)
+			assert.equals("ueberzug", meta.backend)
+			assert.is_true(meta.is_supported)
 		end)
 
 		it("detects the backend when opts.image_backend is absent", function()
@@ -494,6 +661,85 @@ describe("dependencies (configure/fix/health semantics)", function()
 			})
 			assert.is_true(ok)
 			assert.equals(0, #setup_calls)
+		end)
+
+		it("treats image.backend=none as disabled (no plugin check, Lazy sync, or setup error)", function()
+			local asked = {}
+			utils_stub.is_plugin_installed = function(name)
+				asked[#asked + 1] = name
+				return false
+			end
+			for _, opts in ipairs({
+				{ skip_molten = true, skip_jupytext = true, image = { backend = "none" } },
+				{ skip_molten = true, skip_jupytext = true, image_backend = "none" },
+			}) do
+				notes = {}
+				asked = {}
+				local ok = dependencies.ensure_dependencies(opts)
+				assert.is_true(ok)
+				assert.same({}, notes)
+				for _, name in ipairs(asked) do
+					assert.is_nil(tostring(name):match("image%.nvim"))
+				end
+			end
+			assert.equals(0, #setup_calls)
+		end)
+
+		it("warns with exact capability fixes when ImageMagick is missing (no :Lazy sync)", function()
+			utils_stub.is_plugin_installed = function(name)
+				return name == "image.nvim"
+			end
+			vim.env.KITTY_WINDOW_ID = "1"
+			local orig_exec = vim.fn.executable
+			vim.fn.executable = function(name)
+				if name == "magick" then
+					return 0
+				end
+				return orig_exec(name)
+			end
+			local ok_call, ok = pcall(dependencies.ensure_dependencies, {
+				skip_molten = true,
+				skip_jupytext = true,
+				image = { backend = "kitty" },
+			})
+			vim.fn.executable = orig_exec
+			assert.is_true(ok_call)
+			assert.is_true(ok)
+			assert.equals(1, #setup_calls)
+			local joined = table.concat(notes, "\n")
+			assert.is_truthy(joined:match("Image capability: degraded"))
+			assert.is_truthy(joined:match("ImageMagick"))
+			assert.is_truthy(joined:match("install ImageMagick"))
+			assert.is_nil(joined:match("Missing dependencies"))
+			assert.is_nil(joined:match(":Lazy sync"))
+		end)
+
+		it("warns for tmux allow-passthrough=off from the live tmux snapshot (no :Lazy sync)", function()
+			utils_stub.is_plugin_installed = function(name)
+				return name == "image.nvim"
+			end
+			vim.env.TMUX = "/tmp/tmux-1000/default,1,0"
+			vim.env.TERM_PROGRAM = "ghostty"
+			local visibility = require("pyworks.image.visibility")
+			local orig_info = visibility.get_tmux_info
+			visibility.get_tmux_info = function()
+				return { is_tmux = true, allow_passthrough = "off", focus_events = "on" }
+			end
+			local ok_call, ok = pcall(dependencies.ensure_dependencies, {
+				skip_molten = true,
+				skip_jupytext = true,
+				image = { backend = "auto" },
+			})
+			visibility.get_tmux_info = orig_info
+			assert.is_true(ok_call)
+			assert.is_true(ok)
+			assert.equals(1, #setup_calls)
+			local joined = table.concat(notes, "\n")
+			assert.is_truthy(joined:match("Image capability: degraded"))
+			assert.is_truthy(joined:match("allow%-passthrough"))
+			assert.is_truthy(joined:match("set %-g allow%-passthrough on"))
+			assert.is_nil(joined:match("Missing dependencies"))
+			assert.is_nil(joined:match(":Lazy sync"))
 		end)
 
 		it("setup validates opts and forwards them to ensure_dependencies", function()

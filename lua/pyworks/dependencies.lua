@@ -89,6 +89,55 @@ local function image_enabled(opts)
 	return not (opts.skip_image == true)
 end
 
+local function configured_image_backend(opts)
+	local image = type(opts.image) == "table" and opts.image or {}
+	if image.backend ~= nil then
+		return image.backend
+	end
+	return opts.image_backend
+end
+
+local function image_active(opts)
+	return image_enabled(opts) and configured_image_backend(opts) ~= "none"
+end
+
+local function probe_executable(name)
+	if type(vim.fn.executable) ~= "function" then
+		return 0
+	end
+	local ok, code = pcall(vim.fn.executable, name)
+	return ok and code or 0
+end
+
+local function live_tmux_snapshot()
+	local ok, visibility = pcall(require, "pyworks.image.visibility")
+	if ok and type(visibility) == "table" and type(visibility.get_tmux_info) == "function" then
+		local iok, info = pcall(visibility.get_tmux_info)
+		if iok and type(info) == "table" then
+			return info
+		end
+	end
+	return nil
+end
+
+-- Build the same verdict :PyworksCapabilities/:checkhealth report, with live
+-- probes (ImageMagick executable, ueberzug via executable, tmux snapshot)
+-- instead of a meta.is_supported boolean or hardcoded magick=true.
+local function live_capability_report(opts, capability)
+	local magick_code = probe_executable("magick")
+	return capability.evaluate({
+		env = capability.env_snapshot(),
+		config = opts,
+		backend = configured_image_backend(opts),
+		tmux = live_tmux_snapshot(),
+		headless = false,
+		image_available = true,
+		image_enabled = true,
+		magick_available = magick_code == 1 or magick_code == true,
+		executable = probe_executable,
+	})
+end
+
 local function transport_enabled(opts)
 	local execution = type(opts.execution) == "table" and opts.execution or {}
 	if execution.transport ~= nil then
@@ -167,7 +216,7 @@ function M.ensure_dependencies(opts)
 			end,
 		})
 	end
-	if image_enabled(opts) then
+	if image_active(opts) then
 		table.insert(dependencies, {
 			name = "image.nvim",
 			check = function()
@@ -197,18 +246,14 @@ function M.ensure_dependencies(opts)
 				end
 				if meta and meta.did_setup then
 					table.insert(actions_taken, status)
-					if meta.is_supported == false then
-						-- Terminal capability is NOT a missing dependency: report
-						-- the honest capability verdict + exact fixes instead of
-						-- blaming :Lazy sync or recommending iTerm2 (v0.4.1 bug).
-						local ok_cap, capability = pcall(require, "pyworks.image.capability")
-						if ok_cap and type(capability) == "table" and type(capability.evaluate) == "function" then
-							local verdict = capability.evaluate({
-								env = capability.env_snapshot(),
-								config = opts,
-								image_available = true,
-								magick_available = true,
-							})
+					-- Terminal/multiplexer/ImageMagick capability is NOT a
+					-- missing dependency: report the live degraded verdict +
+					-- exact fixes instead of blaming :Lazy sync or recommending
+					-- iTerm2 (v0.4.1 bug).
+					local ok_cap, capability = pcall(require, "pyworks.image.capability")
+					if ok_cap and type(capability) == "table" and type(capability.evaluate) == "function" then
+						local ok_verdict, verdict = pcall(live_capability_report, opts, capability)
+						if ok_verdict and type(verdict) == "table" and verdict.level == "degraded" then
 							local msg = "Pyworks: " .. capability.headline(verdict)
 							if verdict.reason then
 								msg = msg .. "\n- " .. tostring(verdict.reason)
