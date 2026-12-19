@@ -1225,5 +1225,49 @@ describe("keymaps", function()
 			assert.is_false(has_suffix("jma$"), "<leader>jma must no longer exist")
 			assert.is_false(has_suffix("jfm$"), "<leader>jfm alias must no longer exist")
 		end)
+
+		local function global_map_with_suffix(suffix)
+			for _, m in ipairs(vim.api.nvim_get_keymap("n")) do
+				if (m.lhs or ""):match(suffix) then
+					return m
+				end
+			end
+			return nil
+		end
+
+		local function cleanup_global_suffixes(suffixes)
+			for _, m in ipairs(vim.api.nvim_get_keymap("n")) do
+				local lhs_str = m.lhs or ""
+				for _, suffix in ipairs(suffixes) do
+					if lhs_str:match(suffix) then
+						pcall(vim.keymap.del, "n", lhs_str)
+					end
+				end
+			end
+		end
+
+		it("setup_global_keymaps uses the passed merged config instead of global get_config", function()
+			stub_keymaps({ install_missing = "<leader>pZ", status = "<leader>pY" })
+			keymaps.setup_global_keymaps({
+				keymaps = {
+					install_missing = "<leader>pX",
+					status = false,
+					run_cell = "<leader>jQ",
+				},
+			})
+			local ok, err = pcall(function()
+				local install_map = global_map_with_suffix("pX$")
+				assert.is_table(install_map, "passed config must drive the global install_missing binding")
+				assert.is_truthy((install_map.rhs or ""):match("PyworksSync"))
+				assert.is_nil(global_map_with_suffix("pZ$"), "global get_config must not override passed config")
+				assert.is_nil(global_map_with_suffix("pY$"), "disabled status must not bind")
+				-- Buffer keymaps resolve from the same passed merged config.
+				keymaps.setup_buffer_keymaps()
+				assert.is_true(has_suffix("jQ$"), "passed config must drive buffer run_cell binding")
+				assert.is_false(has_suffix("jk$"), "default run_cell must not bind when remapped by passed config")
+			end)
+			cleanup_global_suffixes({ "pX$", "pZ$", "pY$" })
+			assert.is_true(ok, tostring(err))
+		end)
 	end)
 end)

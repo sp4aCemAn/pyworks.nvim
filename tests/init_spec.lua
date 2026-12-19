@@ -339,6 +339,7 @@ describe("pyworks", function()
 			vim.api.nvim_create_user_command("MoltenInit", function() end, { nargs = "?" })
 			vim.g.molten_image_provider = nil
 			vim.g.molten_output_win_max_height = nil
+			vim.g.molten_virt_lines_off_by_1 = nil
 
 			local pyworks = require("pyworks")
 			pyworks.configure_dependencies({ skip_image = true, skip_jupytext = true })
@@ -347,6 +348,7 @@ describe("pyworks", function()
 
 			assert.equals("image.nvim", vim.g.molten_image_provider)
 			assert.equals(40, vim.g.molten_output_win_max_height)
+			assert.is_nil(vim.g.molten_virt_lines_off_by_1, "pyworks must no longer default molten_virt_lines_off_by_1")
 		end)
 
 		it("skips image.nvim setup when the user has their own lazy config", function()
@@ -875,6 +877,123 @@ describe("pyworks", function()
 				end,
 				expected = nil,
 			},
+			{
+				name = "skip_keymaps boolean",
+				opts = { skip_keymaps = "yes" },
+				path = "skip_keymaps",
+				get = function(c)
+					return c.skip_keymaps
+				end,
+				expected = false,
+			},
+			{
+				name = "skip_jupytext boolean",
+				opts = { skip_jupytext = 1 },
+				path = "skip_jupytext",
+				get = function(c)
+					return c.skip_jupytext
+				end,
+				expected = false,
+			},
+			{
+				name = "output.stale_on_edit bool",
+				opts = { output = { stale_on_edit = "yes" } },
+				path = "output%.stale_on_edit",
+				get = function(c)
+					return c.output.stale_on_edit
+				end,
+				expected = true,
+			},
+			{
+				name = "image.overlap_clear bool",
+				opts = { image = { overlap_clear = 1 } },
+				path = "image%.overlap_clear",
+				get = function(c)
+					return c.image.overlap_clear
+				end,
+				expected = true,
+			},
+			{
+				name = "image.tmux_active_window_only bool",
+				opts = { image = { tmux_active_window_only = "yes" } },
+				path = "image%.tmux_active_window_only",
+				get = function(c)
+					return c.image.tmux_active_window_only
+				end,
+				expected = true,
+			},
+			{
+				name = "image.tmux_toolbox_repair enum/bool",
+				opts = { image = { tmux_toolbox_repair = "sometimes" } },
+				path = "image%.tmux_toolbox_repair",
+				get = function(c)
+					return c.image.tmux_toolbox_repair
+				end,
+				expected = "auto",
+			},
+			{
+				name = "image.max_width positive",
+				opts = { image = { max_width = 0 } },
+				path = "image%.max_width",
+				get = function(c)
+					return c.image.max_width
+				end,
+				expected = 150,
+			},
+			{
+				name = "inline.caption bool",
+				opts = { output = { inline = { caption = "yes" } } },
+				path = "inline%.caption",
+				get = function(c)
+					return c.output.inline.caption
+				end,
+				expected = true,
+			},
+			{
+				name = "inline.min_height positive",
+				opts = { output = { inline = { min_height = 0 } } },
+				path = "inline%.min_height",
+				get = function(c)
+					return c.output.inline.min_height
+				end,
+				expected = 4,
+			},
+			{
+				name = "inline.max_width non-negative",
+				opts = { output = { inline = { max_width = -1 } } },
+				path = "inline%.max_width",
+				get = function(c)
+					return c.output.inline.max_width
+				end,
+				expected = 0,
+			},
+			{
+				name = "execution.abort_run_all_on_repeat bool",
+				opts = { execution = { abort_run_all_on_repeat = "yes" } },
+				path = "execution%.abort_run_all_on_repeat",
+				get = function(c)
+					return c.execution.abort_run_all_on_repeat
+				end,
+				expected = true,
+			},
+			{
+				name = "execution.auto_init bool",
+				opts = { execution = { auto_init = 1 } },
+				path = "execution%.auto_init",
+				get = function(c)
+					return c.execution.auto_init
+				end,
+				expected = true,
+			},
+			{
+				name = "execution.ready_hook string/boolean",
+				opts = { execution = { ready_hook = 123 } },
+				path = "execution%.ready_hook",
+				get = function(c)
+					return c.execution.ready_hook
+				end,
+				expected = "pandas_width",
+			},
 		}
 		for _, case in ipairs(cases) do
 			it("warns and falls back for " .. case.name, function()
@@ -937,6 +1056,141 @@ describe("pyworks", function()
 			assert.equals("auto", config.execution.transport)
 			assert.equals("inline", config.output.surfaces.text)
 		end)
+
+		it("warns on an invalid output.float.enabled type with its own dotted key", function()
+			local notifications, config = setup_with_capture({ output = { float = { enabled = "yes" } } })
+			assert.is_true(has_warning(notifications, "output%.float%.enabled should be boolean"))
+			assert.equals(true, config.output.float.enabled)
+			assert.is_false(has_warning(notifications, "requires output%.float%.enabled"))
+		end)
+
+		it("warns and falls back on non-table section/subsection shapes", function()
+			local shape_cases = {
+				{
+					path = "python",
+					opts = { python = "bad" },
+					check = function(c)
+						assert.equals(".venv", c.python.preferred_venv_name)
+					end,
+				},
+				{
+					path = "packages",
+					opts = { packages = "bad" },
+					check = function(c)
+						assert.equals("project", c.packages.sync_scope)
+					end,
+				},
+				{
+					path = "cache",
+					opts = { cache = "bad" },
+					check = function(c)
+						assert.equals(60, c.cache.kernel_list)
+					end,
+				},
+				{
+					path = "notifications",
+					opts = { notifications = "bad" },
+					check = function(c)
+						assert.equals(true, c.notifications.show_progress)
+					end,
+				},
+				{
+					path = "notebooks",
+					opts = { notebooks = "bad" },
+					check = function(c)
+						assert.equals("silence", c.notebooks.lsp)
+					end,
+				},
+				{
+					path = "keymaps",
+					opts = { keymaps = "bad" },
+					check = function(c)
+						assert.equals("<leader>jl", c.keymaps.run_line)
+					end,
+				},
+				{
+					path = "molten",
+					opts = { molten = "bad" },
+					check = function(c)
+						assert.equals(500, c.molten.virt_text_max_lines)
+					end,
+				},
+				{
+					path = "output",
+					opts = { output = "bad" },
+					check = function(c)
+						assert.equals(500, c.output.inline.max_text_lines)
+					end,
+				},
+				{
+					path = "output.surfaces",
+					opts = { output = { surfaces = "bad" } },
+					check = function(c)
+						assert.equals("inline", c.output.surfaces.text)
+					end,
+				},
+				{
+					path = "output.float",
+					opts = { output = { float = "bad" } },
+					check = function(c)
+						assert.equals(true, c.output.float.enabled)
+						assert.equals("manual", c.output.float.focus)
+					end,
+				},
+				{
+					path = "output.panel",
+					opts = { output = { panel = "bad" } },
+					check = function(c)
+						assert.equals(false, c.output.panel.enabled)
+					end,
+				},
+				{
+					path = "output.artifacts",
+					opts = { output = { artifacts = "bad" } },
+					check = function(c)
+						assert.equals(true, c.output.artifacts.enabled)
+					end,
+				},
+				{
+					path = "image",
+					opts = { image = "bad" },
+					check = function(c)
+						assert.equals(true, c.image.enabled)
+					end,
+				},
+				{
+					path = "execution",
+					opts = { execution = "bad" },
+					check = function(c)
+						assert.equals("auto", c.execution.transport)
+					end,
+				},
+				{
+					path = "ui",
+					opts = { ui = "bad" },
+					check = function(c)
+						assert.equals(true, c.ui.cell_header.bold)
+					end,
+				},
+				{
+					path = "ui.cell_header",
+					opts = { ui = { cell_header = "bad" } },
+					check = function(c)
+						assert.equals(true, c.ui.cell_header.bold)
+					end,
+				},
+			}
+			for _, case in ipairs(shape_cases) do
+				local notifications, config = setup_with_capture(case.opts)
+				local warning_path = case.warning_path or case.path
+				local pattern = vim.pesc(warning_path) .. " should be a table"
+				assert.is_true(
+					has_warning(notifications, pattern),
+					"expected warning '" .. pattern .. "' for non-table " .. warning_path
+				)
+				case.check(config)
+			end
+		end)
 	end)
 
 	describe("Slice 2 legacy migration", function()
@@ -985,6 +1239,24 @@ describe("pyworks", function()
 			assert.is_true(has_warning(notifications, "skip_image ignored"))
 			assert.is_true(has_warning(notifications, "skip_molten ignored"))
 			assert.is_true(has_warning(notifications, "molten%.virt_text_max_lines ignored"))
+		end)
+
+		it("warns and falls back on invalid legacy alias types", function()
+			local notifications, config = setup_with_capture({
+				skip_image = "yes",
+				skip_molten = "yes",
+				molten = { virt_text_max_lines = "lots" },
+			})
+			assert.is_true(has_warning(notifications, "skip_image should be boolean"))
+			assert.is_true(has_warning(notifications, "skip_molten should be boolean"))
+			assert.is_true(has_warning(notifications, "molten%.virt_text_max_lines should be a number"))
+			assert.is_true(has_warning(notifications, "output%.inline%.max_text_lines"))
+			assert.equals(true, config.image.enabled)
+			assert.equals("auto", config.execution.transport)
+			assert.equals(500, config.output.inline.max_text_lines)
+			assert.equals(500, config.molten.virt_text_max_lines)
+			assert.is_nil(config.skip_image)
+			assert.is_nil(config.skip_molten)
 		end)
 	end)
 
@@ -1077,5 +1349,113 @@ describe("pyworks", function()
 				assert.is_true(has_warning({ { msg = table.concat(notifications, "\n") } }, "surfaces%.error"))
 			end
 		)
+	end)
+
+	describe("Slice 2 config isolation and partial callers", function()
+		it("does not mutate default_config or alias defaults through prepare_config/get_config", function()
+			local pyworks = require("pyworks")
+			local notifications = {}
+			local notify_orig = vim.notify
+			vim.notify = function(msg)
+				table.insert(notifications, tostring(msg))
+			end
+			local ok, err = pcall(function()
+				pyworks.setup({
+					skip_image = true,
+					skip_molten = true,
+					skip_jupytext = true,
+					molten = { virt_text_max_lines = 777 },
+				})
+			end)
+			assert.is_true(ok, tostring(err))
+			local cfg1 = pyworks.get_config()
+			assert.is_false(cfg1.image.enabled)
+			assert.equals("none", cfg1.execution.transport)
+			assert.equals(777, cfg1.output.inline.max_text_lines)
+
+			-- Mutating the returned config must not mutate defaults either.
+			cfg1.image.max_width = 9999
+			cfg1.output.float.focus = "never"
+			cfg1.ui.cell_header.colors.idle = "#123456"
+
+			vim.g.pyworks_setup_complete = nil
+			local ok2, err2 = pcall(pyworks.setup, { skip_jupytext = true })
+			vim.notify = notify_orig
+			assert.is_true(ok2, tostring(err2))
+			local cfg2 = pyworks.get_config()
+			assert.equals(true, cfg2.image.enabled, "skip_image alias must not mutate default image.enabled")
+			assert.equals(150, cfg2.image.max_width, "get_config must not alias default image table")
+			assert.equals("auto", cfg2.execution.transport, "skip_molten alias must not mutate default transport")
+			assert.equals(500, cfg2.output.inline.max_text_lines, "legacy alias must not mutate default inline table")
+			assert.equals(500, cfg2.molten.virt_text_max_lines)
+			assert.equals("manual", cfg2.output.float.focus, "get_config must not alias default float table")
+			assert.is_nil(cfg2.ui.cell_header.colors.idle, "get_config must not alias default colors table")
+		end)
+
+		it("normalizes a partial table that happens to contain merged-looking sections", function()
+			local pyworks = require("pyworks")
+			local deps = require("pyworks.dependencies")
+			local orig_configure_image = deps.configure_image
+			local captured
+			deps.configure_image = function(cfg)
+				captured = cfg
+				return false, "stub", { did_setup = false }
+			end
+			local made_molten = false
+			if vim.fn.exists(":MoltenInit") == 0 then
+				vim.api.nvim_create_user_command("MoltenInit", function() end, { nargs = "?" })
+				made_molten = true
+			end
+			local molten_globals = {
+				"molten_image_provider",
+				"molten_auto_open_output",
+				"molten_virt_text_output",
+				"molten_output_win_max_height",
+				"molten_virt_text_max_lines",
+				"molten_output_win_max_width",
+				"molten_output_crop_border",
+				"molten_wrap_output",
+				"molten_output_show_more",
+				"molten_output_win_border",
+				"molten_auto_open_html_in_browser",
+				"molten_auto_image_popup",
+				"molten_tick_rate",
+			}
+			local saved_globals = {}
+			for _, name in ipairs(molten_globals) do
+				saved_globals[name] = vim.g[name]
+				vim.g[name] = nil
+			end
+
+			local ok, err = pcall(pyworks.configure_dependencies, {
+				output = { surfaces = {} },
+				image = { enabled = false },
+				execution = { ready_hook = false },
+				ui = {},
+				skip_jupytext = true,
+			})
+
+			deps.configure_image = orig_configure_image
+			if made_molten then
+				pcall(vim.api.nvim_del_user_command, "MoltenInit")
+			end
+			for name, value in pairs(saved_globals) do
+				vim.g[name] = value
+			end
+
+			assert.is_true(ok, tostring(err))
+			assert.is_table(captured)
+			assert.equals("inline", captured.output.surfaces.text)
+			assert.equals("float", captured.output.surfaces.error)
+			assert.equals("inline", captured.output.surfaces.image)
+			assert.equals("reserve", captured.output.inline.mode)
+			assert.equals(500, captured.output.inline.max_text_lines)
+			assert.equals(true, captured.output.float.enabled)
+			assert.equals(false, captured.output.panel.enabled)
+			assert.equals(false, captured.image.enabled)
+			assert.equals("auto", captured.execution.transport)
+			assert.equals("continue", captured.execution.on_timeout)
+			assert.equals(true, captured.ui.cell_header.bold)
+		end)
 	end)
 end)

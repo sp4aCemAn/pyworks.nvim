@@ -37,10 +37,19 @@ local run_all_in_progress = {}
 -- action's default lhs is a prefix of another's, so no binding waits on
 -- 'timeoutlen' (the old <leader>jf/<leader>jfm and <leader>jm/<leader>jma
 -- pairs were shadowed).
+-- Merged keymap config handed in by setup() via setup_global_keymaps(opts).
+-- When present it is the single source of truth for every binding (global and
+-- buffer-local); the get_config() fallback keeps direct test callers working.
+local active_keymaps = nil
+
 local function keymaps_config()
+	if type(active_keymaps) == "table" then
+		return active_keymaps
+	end
 	local ok, pyworks = pcall(require, "pyworks")
-	local cfg = ok and pyworks.get_config and pyworks.get_config() or nil
-	return (cfg and cfg.keymaps) or {}
+	local cfg = ok and type(pyworks) == "table" and pyworks.get_config and pyworks.get_config() or nil
+	local km = cfg and cfg.keymaps
+	return type(km) == "table" and km or {}
 end
 
 -- Resolve an action id to its lhs, or false when disabled.
@@ -879,6 +888,9 @@ end
 function M.setup_global_keymaps(opts)
 	vim.validate({ opts = { opts, "table", true } })
 	opts = opts or {}
+	if type(opts.keymaps) == "table" then
+		active_keymaps = opts.keymaps
+	end
 	safe_set(
 		"n",
 		lhs("install_missing", "<leader>pi"),

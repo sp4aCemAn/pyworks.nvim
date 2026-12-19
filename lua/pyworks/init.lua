@@ -505,6 +505,12 @@ local function ensure_config_shape(cfg, warnings)
 	ensure_table_field(output, "artifacts", default_config.output.artifacts, "output.artifacts", warnings)
 	ensure_table_field(cfg, "image", default_config.image, "image", warnings)
 	ensure_table_field(cfg, "execution", default_config.execution, "execution", warnings)
+	ensure_table_field(cfg, "python", default_config.python, "python", warnings)
+	ensure_table_field(cfg, "packages", default_config.packages, "packages", warnings)
+	ensure_table_field(cfg, "cache", default_config.cache, "cache", warnings)
+	ensure_table_field(cfg, "notifications", default_config.notifications, "notifications", warnings)
+	ensure_table_field(cfg, "notebooks", default_config.notebooks, "notebooks", warnings)
+	ensure_table_field(cfg, "keymaps", default_config.keymaps, "keymaps", warnings)
 	local ui = ensure_table_field(cfg, "ui", default_config.ui, "ui", warnings)
 	local cell_header = ensure_table_field(ui, "cell_header", default_config.ui.cell_header, "ui.cell_header", warnings)
 	ensure_table_field(cell_header, "colors", default_config.ui.cell_header.colors, "ui.cell_header.colors", warnings)
@@ -576,6 +582,11 @@ local function normalize_config_values(cfg, warnings)
 	local image = cfg.image
 	local execution = cfg.execution
 	local ui = cfg.ui
+
+	-- Top-level booleans: normalize so every consumer sees a boolean
+	-- (skip_keymaps is consumed truthy, skip_jupytext as `~= true`).
+	check_bool_field(cfg, "skip_keymaps", "skip_keymaps", false, warnings)
+	check_bool_field(cfg, "skip_jupytext", "skip_jupytext", false, warnings)
 
 	-- Booleans/enums that gate cross-field rules first.
 	check_bool_field(float, "enabled", "output.float.enabled", true, warnings)
@@ -958,7 +969,11 @@ end
 local function prepare_config(source_opts, emit_warnings)
 	source_opts = type(source_opts) == "table" and source_opts or {}
 	local warnings = validate_config(source_opts)
-	local cfg = vim.tbl_deep_extend("force", default_config, source_opts)
+	-- Deep-copy defaults first: vim.tbl_deep_extend reuses untouched nested
+	-- tables from its first argument, so legacy aliases/normalization would
+	-- otherwise permanently mutate default_config (and get_config would hand
+	-- out aliases of defaults).
+	local cfg = vim.tbl_deep_extend("force", vim.deepcopy(default_config), source_opts)
 	ensure_config_shape(cfg, warnings)
 	apply_legacy_aliases(cfg, source_opts, warnings)
 	normalize_config_values(cfg, warnings)
@@ -982,21 +997,37 @@ local function prepare_config(source_opts, emit_warnings)
 	return cfg
 end
 
+-- Recursively verify that a value has every key of the default schema (array
+-- defaults only require the value to be a table — lists are replaced
+-- wholesale). Used to distinguish setup()'s fully merged config from a
+-- partial public caller that merely happens to contain a few section tables.
+local function has_complete_config_shape(value, default_value)
+	if type(default_value) ~= "table" then
+		return value ~= nil
+	end
+	if type(value) ~= "table" then
+		return false
+	end
+	if #default_value > 0 then
+		return true
+	end
+	for key, default_child in pairs(default_value) do
+		if not has_complete_config_shape(value[key], default_child) then
+			return false
+		end
+	end
+	return true
+end
+
 local function is_merged_config(opts)
-	return type(opts) == "table"
-		and type(opts.output) == "table"
-		and type(opts.output.surfaces) == "table"
-		and type(opts.image) == "table"
-		and type(opts.execution) == "table"
-		and type(opts.ui) == "table"
+	return type(opts) == "table" and has_complete_config_shape(opts, default_config)
 end
 
 -- Set a molten global ONLY when the user hasn't set their own value.
 -- configure_dependencies runs at setup()+100ms; blanket-assigning here
--- STOMPED the user's tuned moltin.lua values (molten_virt_lines_off_by_1,
--- molten_auto_open_output, output sizes...) — the v0.4.1 image-overlap and
--- image-persistence reports both traced back to this (live bugs
--- 2026-11-27).
+-- STOMPED the user's tuned molten.lua values (molten_auto_open_output,
+-- output sizes...) — the v0.4.1 image-overlap and image-persistence reports
+-- both traced back to this (live bugs 2026-11-27).
 local function set_default_molten_opt(name, value)
 	if vim.g[name] == nil then
 		vim.g[name] = value
@@ -1028,7 +1059,6 @@ function M.configure_dependencies(opts)
 		set_default_molten_opt("molten_image_provider", "image.nvim")
 		set_default_molten_opt("molten_auto_open_output", true)
 		set_default_molten_opt("molten_virt_text_output", true)
-		set_default_molten_opt("molten_virt_lines_off_by_1", false)
 		set_default_molten_opt("molten_output_win_max_height", 40)
 		set_default_molten_opt(
 			"molten_virt_text_max_lines",
