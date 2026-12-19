@@ -118,6 +118,14 @@ describe("notebook inline_figure", function()
 
 	local function render_presentation(extra)
 		local opts = make_image_opts(extra)
+		-- Plenary runs Neovim headless with no UI; explicit overrides model a
+		-- normal UI session with a capable image backend for these rendering tests.
+		if opts.headless == nil then
+			opts.headless = false
+		end
+		if opts.capability == nil then
+			opts.capability = { level = "full" }
+		end
 		return presentation.render(bufnr, opts)
 	end
 
@@ -599,6 +607,19 @@ describe("notebook inline_figure", function()
 				calls = calls + 1
 				return original_render(b, opts)
 			end
+			-- Trigger-driven refreshes pass no opts; simulate a UI session with
+			-- a capable backend so the default headless/no-UI path does not
+			-- short-circuit before inline_figure.render.
+			local original_list_uis = vim.api.nvim_list_uis
+			local original_capability = package.loaded["pyworks.image.capability"]
+			vim.api.nvim_list_uis = function()
+				return { { id = 1 } }
+			end
+			package.loaded["pyworks.image.capability"] = {
+				get = function()
+					return { level = "full" }
+				end,
+			}
 			local ok, err = pcall(function()
 				vim.api.nvim_exec_autocmds("VimResized", {})
 				vim.wait(500, function()
@@ -612,6 +633,8 @@ describe("notebook inline_figure", function()
 				end, 10)
 				assert.is_true(calls > 0, "WinScrolled must refresh active presentation buffers")
 			end)
+			vim.api.nvim_list_uis = original_list_uis
+			package.loaded["pyworks.image.capability"] = original_capability
 			inline_figure.render = original_render
 			assert.is_true(ok, tostring(err))
 			local found_resize, found_scroll = false, false
