@@ -13,6 +13,14 @@ local visibility = require("pyworks.image.visibility")
 
 local default_state = { configured = false }
 
+local function live_executable(name)
+	if type(vim.fn.executable) ~= "function" then
+		return 0
+	end
+	local ok, code = pcall(vim.fn.executable, name)
+	return ok and code or 0
+end
+
 local function option(opts, image_key, legacy_key, default)
 	local image = type(opts.image) == "table" and opts.image or {}
 	local value = image[image_key]
@@ -68,6 +76,12 @@ function M.configure(opts, state)
 	if enabled == false then
 		return false, "skipped (image.enabled = false)", { did_setup = false }
 	end
+	local configured_backend = option(opts, "backend", "image_backend", nil)
+	if configured_backend == "none" then
+		-- Backend none is a deliberate opt-out, not a failure: skip before
+		-- tmux repair/wait, lazy deferral and requiring image.nvim.
+		return true, "skipped (image.backend = none)", { did_setup = false, backend = "none", disabled = true }
+	end
 	if state.configured then
 		return true, "already configured", { did_setup = false }
 	end
@@ -102,22 +116,23 @@ function M.configure(opts, state)
 		return false, "image.setup unavailable", { did_setup = false }
 	end
 
-	local configured_backend = option(opts, "backend", "image_backend", nil)
-	if configured_backend == "none" then
-		return false, "skipped (image.backend = none)", { did_setup = false }
-	end
-
-	local backend, is_supported, detection_info, verdict
-	if configured_backend ~= nil and configured_backend ~= "auto" then
-		backend = configured_backend
-		is_supported = true
-		detection_info = "Configured backend"
-	else
-		verdict = capability.detect_backend(nil)
-		backend = verdict.backend
-		is_supported = verdict.supported
-		detection_info = verdict.info
-	end
+	-- Resolve the backend through the same evaluator capability.get()
+	-- reports, so explicit backends (kitty on iTerm2, unknown terminals,
+	-- ueberzug, sixel) agree with the capability verdict. Sixel terminal
+	-- probing is deferred: an explicit sixel backend is accepted as
+	-- configured/supported without a sixel-queries probe.
+	local report = capability.evaluate({
+		env = capability.env_snapshot(),
+		image = { enabled = true, backend = configured_backend or "auto" },
+		backend = configured_backend or "auto",
+		headless = false,
+		image_available = true,
+		magick_available = true,
+		executable = live_executable,
+	})
+	local backend = report.backend
+	local is_supported = report.supported == true
+	local detection_info = report.info or "Detected terminal"
 
 	local max_width = image_cfg.max_width
 	if type(max_width) ~= "number" then
@@ -172,8 +187,10 @@ function M.configure(opts, state)
 		status_msg = string.format("Image.nvim: %s (%s backend)", detection_info, backend)
 	end
 	local meta = { did_setup = true, backend = backend, is_supported = is_supported }
-	if verdict then
-		meta.terminal = verdict.terminal
+	if report then
+		meta.terminal = report.terminal
+		meta.level = report.level
+		meta.reason = report.reason
 	end
 	return true, status_msg, meta
 end

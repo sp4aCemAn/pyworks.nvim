@@ -20,19 +20,35 @@ describe("image.capability", function()
 		"WAYLAND_DISPLAY",
 	}
 	local saved_env = {}
+	local env_saved = false
 
 	local function pin_env(t)
+		if not env_saved then
+			env_saved = true
+			for _, key in ipairs(ENV_KEYS) do
+				saved_env[key] = vim.env[key]
+			end
+		end
+		t = t or {}
 		for _, key in ipairs(ENV_KEYS) do
-			saved_env[key] = vim.env[key]
-			vim.env[key] = t[key]
+			vim.env[key] = t[key] -- nil clears
 		end
 	end
 
 	local function restore_env()
+		if not env_saved then
+			return
+		end
 		for _, key in ipairs(ENV_KEYS) do
 			vim.env[key] = saved_env[key]
 		end
+		saved_env = {}
+		env_saved = false
 	end
+
+	before_each(function()
+		pin_env({})
+	end)
 
 	after_each(function()
 		restore_env()
@@ -58,6 +74,37 @@ describe("image.capability", function()
 			assert.equals("zellij", capability.detect_multiplexer({ ZELLIJ = "0" }))
 			assert.equals("zellij", capability.detect_multiplexer({ TERM = "zellij" }))
 			assert.equals("none", capability.detect_multiplexer({ TERM = "xterm-256color" }))
+		end)
+	end)
+
+	describe("detect_backend live vs pure", function()
+		it("pure env-table calls do not shell out for ueberzug", function()
+			local orig_exec = vim.fn.executable
+			local called = false
+			vim.fn.executable = function()
+				called = true
+				return 1
+			end
+			local ok, verdict = pcall(capability.detect_backend, { TERM = "xterm-256color", DISPLAY = ":0" })
+			vim.fn.executable = orig_exec
+			assert.is_true(ok)
+			assert.equals("kitty", verdict.backend)
+			assert.is_false(verdict.supported)
+			assert.is_false(called, "pure detect_backend must use injected probes only")
+		end)
+
+		it("live detect_backend(nil) selects ueberzug on X11/Wayland when installed", function()
+			pin_env({ TERM = "xterm-256color", DISPLAY = ":0" })
+			local orig_exec = vim.fn.executable
+			vim.fn.executable = function(name)
+				return name == "ueberzugpp" and 1 or 0
+			end
+			local ok, verdict = pcall(capability.detect_backend, nil)
+			vim.fn.executable = orig_exec
+			assert.is_true(ok)
+			assert.equals("ueberzug", verdict.backend)
+			assert.is_true(verdict.supported)
+			assert.equals("unknown", verdict.terminal)
 		end)
 	end)
 
@@ -121,12 +168,12 @@ describe("image.capability", function()
 		end)
 
 		it("tmux passthrough off/unknown is degraded with the exact allow-passthrough fix", function()
-			for _, value in ipairs({ "off", "unknown", nil }) do
+			for _, case in ipairs({ { value = "off" }, { value = "unknown" }, { value = nil } }) do
 				local report = eval({
 					TMUX = "/tmp/tmux-1/default,1,0",
 					TERM_PROGRAM = "ghostty",
 				}, {
-					tmux = { is_tmux = true, allow_passthrough = value, focus_events = "on" },
+					tmux = { is_tmux = true, allow_passthrough = case.value, focus_events = "on" },
 				})
 				assert.equals("degraded", report.level)
 				assert.equals("tmux", report.multiplexer)
@@ -160,6 +207,7 @@ describe("image.capability", function()
 			assert.equals("tmux", report.multiplexer)
 			assert.is_truthy(report.reason:match("unknown terminal"))
 			assert.is_true(has_fix(report, capability.FIXES.kitty_terminal))
+			assert.is_true(has_fix(report, capability.FIXES.sixel))
 		end)
 
 		it("zellij is degraded as an unverified multiplexer", function()
@@ -167,6 +215,7 @@ describe("image.capability", function()
 			assert.equals("degraded", report.level)
 			assert.equals("zellij", report.multiplexer)
 			assert.is_truthy(report.reason:match("zellij"))
+			assert.is_true(has_fix(report, capability.FIXES.kitty_terminal))
 		end)
 
 		it("headless resolves to none", function()
@@ -182,6 +231,8 @@ describe("image.capability", function()
 			local none_backend = eval({ KITTY_WINDOW_ID = "1" }, { image = { enabled = true, backend = "none" } })
 			assert.equals("none", none_backend.level)
 			assert.equals("image.backend = none", none_backend.reason)
+			assert.equals("none", none_backend.backend)
+			assert.is_false(none_backend.supported)
 		end)
 
 		it("missing image.nvim is none", function()
@@ -370,6 +421,205 @@ describe("image.capability", function()
 			assert.is_truthy(capability.format_matplotlib({ status = "no_venv" }):match("no project venv"))
 			assert.is_truthy(capability.format_matplotlib({ status = "pending" }):match("pending"))
 		end)
+
+		it("merges concurrent waiters and invokes each exactly once on success", function()
+			local callbacks = {}
+			package.loaded["pyworks.utils"] = {
+				async_system_call = function(_cmd, cb)
+					callbacks[#callbacks + 1] = cb
+					return nil
+				end,
+			}
+			capability._reset_matplotlib_probe()
+			local counts = { 0, 0, 0 }
+			local results = {}
+			for i = 1, 3 do
+				capability.probe_matplotlib({ python = "/proj/.venv/bin/python3" }, function(result)
+					counts[i] = counts[i] + 1
+					results[i] = result
+				end)
+			end
+			assert.equals(1, #callbacks)
+			callbacks[1](true, "", "", 0)
+			for i = 1, 3 do
+				assert.equals(1, counts[i], "callback " .. i .. " must fire exactly once")
+				assert.equals("installed", results[i].status)
+				assert.equals("/proj/.venv/bin/python3", results[i].python)
+			end
+		end)
+
+		it("notifies concurrent waiters exactly once on no_venv", function()
+			package.loaded["pyworks.utils"] = {
+				async_system_call = function()
+					error("must not spawn without a venv python")
+				end,
+			}
+			capability._reset_matplotlib_probe()
+			local counts = { 0, 0 }
+			local results = {}
+			local opts = {
+				venv_path = "/definitely/missing-venv",
+				executable = function()
+					return 0
+				end,
+			}
+			capability.probe_matplotlib(opts, function(result)
+				counts[1] = counts[1] + 1
+				results[1] = result
+			end)
+			capability.probe_matplotlib(opts, function(result)
+				counts[2] = counts[2] + 1
+				results[2] = result
+			end)
+			vim.wait(500, function()
+				return counts[1] > 0 and counts[2] > 0
+			end, 10)
+			assert.equals(1, counts[1])
+			assert.equals(1, counts[2])
+			assert.equals("no_venv", results[1].status)
+			assert.equals("no_venv", results[2].status)
+		end)
+
+		it("notifies concurrent waiters on async-unavailable", function()
+			package.loaded["pyworks.utils"] = {}
+			capability._reset_matplotlib_probe()
+			local counts = { 0, 0 }
+			local results = {}
+			local opts = { python = "/proj/.venv/bin/python3" }
+			capability.probe_matplotlib(opts, function(result)
+				counts[1] = counts[1] + 1
+				results[1] = result
+			end)
+			capability.probe_matplotlib(opts, function(result)
+				counts[2] = counts[2] + 1
+				results[2] = result
+			end)
+			vim.wait(500, function()
+				return counts[1] > 0 and counts[2] > 0
+			end, 10)
+			assert.equals(1, counts[1])
+			assert.equals(1, counts[2])
+			assert.equals("error", results[1].status)
+			assert.is_truthy(results[1].detail:match("async system probe unavailable"))
+			assert.equals("error", results[2].status)
+		end)
+
+		it("notifies concurrent waiters on pcall failure", function()
+			package.loaded["pyworks.utils"] = {
+				async_system_call = function()
+					error("spawn exploded")
+				end,
+			}
+			capability._reset_matplotlib_probe()
+			local counts = { 0, 0 }
+			local results = {}
+			local opts = { python = "/proj/.venv/bin/python3" }
+			capability.probe_matplotlib(opts, function(result)
+				counts[1] = counts[1] + 1
+				results[1] = result
+			end)
+			capability.probe_matplotlib(opts, function(result)
+				counts[2] = counts[2] + 1
+				results[2] = result
+			end)
+			vim.wait(500, function()
+				return counts[1] > 0 and counts[2] > 0
+			end, 10)
+			assert.equals(1, counts[1])
+			assert.equals(1, counts[2])
+			assert.equals("error", results[1].status)
+			assert.is_truthy(results[1].detail:match("spawn exploded"))
+			assert.equals("error", results[2].status)
+		end)
+
+		it("reuses cache for the same python and invalidates when the target changes", function()
+			local calls = {}
+			local pending_cb
+			package.loaded["pyworks.utils"] = {
+				async_system_call = function(cmd, cb)
+					calls[#calls + 1] = cmd
+					pending_cb = cb
+					return nil
+				end,
+			}
+			capability._reset_matplotlib_probe()
+			local first = capability.ensure_matplotlib_probe({ python = "/a/.venv/bin/python3" })
+			assert.equals("pending", first.status)
+			assert.equals(1, #calls)
+			pending_cb(true, "", "", 0)
+			assert.equals("installed", capability.get_matplotlib_status().status)
+			local reused = capability.ensure_matplotlib_probe({ python = "/a/.venv/bin/python3" })
+			assert.equals("installed", reused.status)
+			assert.equals(1, #calls, "same python must reuse the cached result")
+			local changed = capability.ensure_matplotlib_probe({ python = "/b/.venv/bin/python3" })
+			assert.equals("pending", changed.status)
+			assert.equals(2, #calls, "changed python must start a fresh probe")
+			assert.equals("/b/.venv/bin/python3", calls[2][1])
+			pending_cb(false, "", "ModuleNotFoundError: No module named 'matplotlib'", 1)
+			local final = capability.get_matplotlib_status()
+			assert.equals("missing", final.status)
+			assert.equals("/b/.venv/bin/python3", final.python)
+		end)
+	end)
+
+	describe("image backend configure", function()
+		local saved
+		before_each(function()
+			saved = {
+				backend = package.loaded["pyworks.image.backend"],
+				visibility = package.loaded["pyworks.image.visibility"],
+				image = package.loaded["image"],
+				lazy = package.loaded["lazy.core.config"],
+				preload_image = package.preload["image"],
+			}
+		end)
+		after_each(function()
+			package.loaded["pyworks.image.backend"] = saved.backend
+			package.loaded["pyworks.image.visibility"] = saved.visibility
+			package.loaded["image"] = saved.image
+			package.loaded["lazy.core.config"] = saved.lazy
+			package.preload["image"] = saved.preload_image
+		end)
+
+		it("skips backend none before tmux repair/wait/lazy check/require image", function()
+			local visibility_calls = {}
+			local function record(name)
+				visibility_calls[#visibility_calls + 1] = name
+			end
+			package.loaded["pyworks.image.visibility"] = {
+				repair_tmux_env = function()
+					record("repair_tmux_env")
+					vim.env.TMUX = "/tmp/must-not-repair"
+				end,
+				needs_tmux_env_wait = function()
+					record("needs_tmux_env_wait")
+					return true
+				end,
+				when_tmux_ready = function()
+					record("when_tmux_ready")
+				end,
+				attach_image_module = function()
+					record("attach_image_module")
+				end,
+			}
+			package.loaded["lazy.core.config"] = { plugins = { { "image.nvim", opts = { backend = "kitty" } } } }
+			package.loaded["image"] = nil
+			package.preload["image"] = function()
+				error("must not require image for backend none")
+			end
+			package.loaded["pyworks.image.backend"] = nil
+			pin_env({ TERM = "tmux-256color" })
+			local backend = require("pyworks.image.backend")
+			local ok, status, meta = backend.configure({ image = { backend = "none" } })
+			assert.is_true(ok)
+			assert.is_false(meta.did_setup)
+			assert.is_true(meta.disabled)
+			assert.equals("none", meta.backend)
+			assert.is_truthy(status:match("skipped"))
+			assert.is_truthy(status:match("image%.backend = none"))
+			assert.same({}, visibility_calls)
+			assert.is_nil(vim.env.TMUX, "toolbox repair must not run for backend none")
+		end)
 	end)
 
 	describe("honest dependency messaging", function()
@@ -382,6 +632,7 @@ describe("image.capability", function()
 				lazy = package.loaded["lazy.core.config"],
 				dependencies = package.loaded["pyworks.dependencies"],
 				backend = package.loaded["pyworks.image.backend"],
+				visibility = package.loaded["pyworks.image.visibility"],
 				notify = vim.notify,
 			}
 			pin_env({ ITERM_SESSION_ID = "w0t0p0", TERM_PROGRAM = "iTerm.app" })
@@ -393,6 +644,7 @@ describe("image.capability", function()
 			package.loaded["lazy.core.config"] = saved_modules.lazy
 			package.loaded["pyworks.dependencies"] = saved_modules.dependencies
 			package.loaded["pyworks.image.backend"] = saved_modules.backend
+			package.loaded["pyworks.image.visibility"] = saved_modules.visibility
 			vim.notify = saved_modules.notify
 		end)
 
