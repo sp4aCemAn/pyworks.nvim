@@ -20,6 +20,15 @@ M.DEFAULTS = {
 	image = "inline",
 }
 
+-- Schema-valid surfaces per kind (mirrors init.lua validation). The resolver
+-- still guards direct callers: unknown requested strings normalize to the
+-- kind default rather than leaking through as a resolved surface.
+local ALLOWED = {
+	text = { inline = true, float = true, split = true, none = true },
+	error = { inline = true, float = true, split = true, notify = true, none = true },
+	image = { inline = true, placeholder = true, float = true, split = true, none = true },
+}
+
 local function as_table(value)
 	if type(value) == "table" then
 		return value
@@ -68,15 +77,29 @@ function M.resolve(kind, normalized_config, ctx)
 	local output = as_table(config.output)
 	local surfaces = as_table(output.surfaces)
 	local requested = surfaces[kind]
+	local configured
+	local invalid_requested = false
 	if type(requested) ~= "string" then
 		requested = default_surface
+		configured = default_surface
+	elseif not ALLOWED[kind][requested] then
+		-- Defensive guard for unvalidated direct callers: normalize to the
+		-- kind default but keep the requested value visible as `configured`.
+		configured = requested
+		requested = default_surface
+		invalid_requested = true
+	else
+		configured = requested
 	end
-	local configured = requested
 
 	local function finish(resolved, reason)
 		local base_reason = reason
-		if reason == nil then
-			base_reason = configured == default_surface and "default" or "configured"
+		if base_reason == nil then
+			if invalid_requested then
+				base_reason = "invalid requested"
+			else
+				base_reason = configured == default_surface and "default" or "configured"
+			end
 		end
 		return { configured = configured, resolved = resolved, reason = base_reason }
 	end
@@ -93,7 +116,28 @@ function M.resolve(kind, normalized_config, ctx)
 		return finish("inline", "transport limitation")
 	end
 
-	-- 2. Opt-in gates: split requires the panel gate; generic text/image float
+	-- 2. Headless suppresses windows (float/panel) and inline figure drawing;
+	-- effective surface is none with reason "headless". Checked before opt-in
+	-- fallbacks so a missing panel renderer cannot mask the real reason.
+	if ctx.headless == true then
+		if requested == "float" or requested == "split" then
+			return finish("none", "headless")
+		end
+		if kind == "image" and (requested == "inline" or requested == "placeholder") then
+			return finish("none", "headless")
+		end
+	end
+
+	-- 3. Image capability none: inline figures, placeholders, and figure
+	-- floats leave only the Molten status row / artifacts. It does not gate
+	-- split-panel routing or text/error surfaces.
+	if kind == "image" and capability_level(ctx) == "none" then
+		if requested == "inline" or requested == "placeholder" or requested == "float" then
+			return finish("none", "capability none")
+		end
+	end
+
+	-- 4. Opt-in gates: split requires the panel gate; generic text/image float
 	-- requires output.float.enabled (the default error float is not gated).
 	local panel = as_table(output.panel)
 	local float = as_table(output.float)
@@ -116,28 +160,7 @@ function M.resolve(kind, normalized_config, ctx)
 		return finish(default_surface, "opt-in disabled")
 	end
 
-	local resolved = requested
-
-	-- 3. Headless suppresses windows (float/panel) and inline figure drawing;
-	-- effective surface is none with reason "headless".
-	if ctx.headless == true then
-		if resolved == "float" or resolved == "split" then
-			return finish("none", "headless")
-		end
-		if kind == "image" and (resolved == "inline" or resolved == "placeholder") then
-			return finish("none", "headless")
-		end
-	end
-
-	-- 4. Image capability none: inline figures leave only the Molten status
-	-- row. It does not gate float/split routing or text/error surfaces.
-	if kind == "image" and capability_level(ctx) == "none" then
-		if resolved == "inline" or resolved == "placeholder" then
-			return finish("none", "capability none")
-		end
-	end
-
-	return finish(resolved, nil)
+	return finish(requested, nil)
 end
 
 --- Resolve every output kind; returns `{ text = ..., error = ..., image = ... }`.

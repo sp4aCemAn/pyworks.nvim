@@ -17,11 +17,72 @@ local DEFAULTS = inline_figure._DEFAULTS
 local active = {}
 local scheduled = false
 
+local capability_cache = { key = nil, value = nil }
+
 local function resolve_bufnr(bufnr)
 	if not bufnr or bufnr == 0 then
 		return vim.api.nvim_get_current_buf()
 	end
 	return bufnr
+end
+
+local function normalize_capability(cap)
+	if type(cap) == "string" then
+		return { level = cap }
+	end
+	if type(cap) == "table" and type(cap.level) == "string" then
+		return { level = cap.level, reason = cap.reason }
+	end
+	return nil
+end
+
+local function resolve_headless(opts)
+	if type(opts.headless) == "boolean" then
+		return opts.headless
+	end
+	local ok, uis = pcall(vim.api.nvim_list_uis)
+	if ok and type(uis) == "table" then
+		return #uis == 0
+	end
+	return false
+end
+
+local function image_module_loaded()
+	return type(package.loaded["image"]) == "table"
+end
+
+local function live_capabilities(cfg, headless)
+	local image = type(cfg.image) == "table" and cfg.image or {}
+	local loaded = image_module_loaded()
+	local ok_mod, mod = pcall(require, "pyworks.image.capability")
+	local getter = ok_mod and type(mod) == "table" and type(mod.get) == "function" and mod.get or nil
+	local key = table.concat(
+		{ tostring(image.enabled), tostring(image.backend), tostring(headless), tostring(loaded), tostring(getter) },
+		"|"
+	)
+	if capability_cache.key == key and capability_cache.value ~= nil then
+		return vim.deepcopy(capability_cache.value)
+	end
+	local result = nil
+	if getter then
+		-- Pass image_available explicitly so capability.get never lazy-loads
+		-- image.nvim just to answer routing. The report is cached per config
+		-- shape/headless/image-module state.
+		local ok_get, report = pcall(getter, {
+			config = cfg,
+			headless = headless,
+			image_available = loaded,
+		})
+		if ok_get and type(report) == "table" and type(report.level) == "string" then
+			result = { level = report.level, reason = report.reason }
+		end
+	end
+	if result == nil then
+		result = { level = "full" }
+	end
+	capability_cache.key = key
+	capability_cache.value = vim.deepcopy(result)
+	return result
 end
 
 local function read_config(opts)
@@ -48,17 +109,24 @@ local function read_config(opts)
 		end
 	end
 	local execution = type(cfg.execution) == "table" and cfg.execution or {}
-	local capabilities = opts.capability
+	local image = type(cfg.image) == "table" and cfg.image or {}
+	local headless = resolve_headless(opts)
+	local capabilities = normalize_capability(opts.capability)
 	if capabilities == nil then
-		capabilities = { level = "full" }
-	end
-	if type(cfg.image) == "table" and cfg.image.enabled == false then
-		capabilities = { level = "none", reason = "image.enabled = false" }
+		if image.enabled == false then
+			capabilities = { level = "none", reason = "image.enabled = false" }
+		elseif image.backend == "none" then
+			capabilities = { level = "none", reason = "image.backend = none" }
+		elseif headless then
+			capabilities = { level = "none", reason = "headless (no UI)" }
+		else
+			capabilities = live_capabilities(cfg, headless)
+		end
 	end
 	local resolution = output_surface.resolve("image", cfg, {
 		transport = execution.transport or "auto",
 		capabilities = capabilities,
-		headless = opts.headless == true,
+		headless = headless,
 		panel_available = false,
 	})
 	return {
@@ -67,7 +135,26 @@ local function read_config(opts)
 		inline = inline_config,
 		resolution = resolution,
 		config = cfg,
+		capabilities = capabilities,
+		headless = headless,
 	}
+end
+
+local function capability_level(capability)
+	if type(capability) == "string" then
+		return capability
+	end
+	if type(capability) == "table" then
+		return capability.level
+	end
+	return nil
+end
+
+local function degraded_placeholder_capability(capability, reason)
+	if capability_level(capability) == "degraded" then
+		return capability
+	end
+	return { level = "degraded", reason = reason }
 end
 
 local function refresh_all()
@@ -109,16 +196,26 @@ function M.render(bufnr, opts)
 		records = opts.records
 	end
 
-	if surface == "none" or (surface == "inline" and mode == "none") then
+	if surface == "none" then
+		inline_figure.clear(bufnr)
+		return {
+			skipped = true,
+			reason = config.resolution.reason or "figures-none",
+			surface = surface,
+			resolution = config.resolution,
+		}
+	end
+	if surface == "inline" and mode == "none" then
 		inline_figure.clear(bufnr)
 		return {
 			skipped = true,
 			reason = "figures-none",
+			surface = surface,
 			resolution = config.resolution,
 		}
 	end
 
-	local capability = opts.capability
+	local capability = config.capabilities
 	local inline_opts = {}
 	for key, value in pairs(opts) do
 		inline_opts[key] = value
@@ -127,20 +224,17 @@ function M.render(bufnr, opts)
 	inline_opts.model = opts.model or output_model
 	inline_opts.records = records
 	if surface == "placeholder" then
-		if capability == nil then
-			capability = { level = "degraded", reason = "placeholder surface" }
-		end
+		capability = degraded_placeholder_capability(capability, "placeholder surface")
 	elseif not (surface == "inline" and mode == "reserve") then
 		if surface == "inline" and mode == "placeholder" then
-			if capability == nil then
-				capability = { level = "degraded", reason = "placeholder mode" }
-			end
+			capability = degraded_placeholder_capability(capability, "placeholder mode")
 		else
 			-- float/split renderers arrive in Slices 4/4b; no inline block now.
 			inline_figure.clear(bufnr)
 			return {
 				skipped = true,
 				reason = "non-inline surface",
+				surface = surface,
 				resolution = config.resolution,
 			}
 		end
@@ -169,6 +263,10 @@ end
 
 M._active = active
 M._read_config = read_config
+M._reset_capability_cache = function()
+	capability_cache.key = nil
+	capability_cache.value = nil
+end
 
 local trigger_group = vim.api.nvim_create_augroup("PyworksPresentation", { clear = true })
 vim.api.nvim_create_autocmd({ "VimResized", "WinScrolled" }, {
@@ -188,8 +286,10 @@ vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {
 vim.api.nvim_create_autocmd("User", {
 	group = trigger_group,
 	pattern = "MoltenDeinitPost",
-	callback = function()
-		M.cleanup(vim.api.nvim_get_current_buf())
+	callback = function(ev)
+		-- Molten deinit is per-buffer; clean the buffer the event fired in.
+		local bufnr = ev and type(ev.buf) == "number" and ev.buf > 0 and ev.buf or vim.api.nvim_get_current_buf()
+		M.cleanup(bufnr)
 	end,
 	desc = "Pyworks: clean up presentation state on Molten deinit",
 })

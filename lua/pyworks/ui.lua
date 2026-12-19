@@ -42,8 +42,21 @@ for _, state in ipairs(CELL_STATES) do
 end
 M.STATE_HIGHLIGHTS = STATE_HIGHLIGHTS
 
-local function hex_to_number(hex)
-	return tonumber(hex:sub(2), 16)
+local function parse_hex_color(value)
+	if type(value) ~= "string" or not value:match("^#%x%x%x%x%x%x$") then
+		return nil
+	end
+	return tonumber(value:sub(2), 16)
+end
+
+local function parse_color_value(value)
+	if type(value) == "number" then
+		if value == math.floor(value) and value >= 0 and value <= 0xffffff then
+			return value
+		end
+		return nil
+	end
+	return parse_hex_color(value)
 end
 
 local function legacy_fallback_attrs(state)
@@ -52,9 +65,12 @@ local function legacy_fallback_attrs(state)
 	if state == "success" then
 		hex = is_light and "#121704" or "#00AA00"
 	else
+		-- Proposal §2.8/§4.1: every non-success state (including error, whose
+		-- default target is DiagnosticError) falls back to the legacy unrun
+		-- red/blue until a colorscheme target is defined.
 		hex = is_light and "#2222DD" or "#FF0000"
 	end
-	return { fg = hex_to_number(hex) }
+	return { fg = parse_hex_color(hex) }
 end
 
 local function default_state_attrs(state)
@@ -72,27 +88,29 @@ local function default_state_attrs(state)
 	return legacy_fallback_attrs(state)
 end
 
-local function user_value_attrs(value)
-	if type(value) == "string" then
-		return { fg = hex_to_number(value) }
-	end
-	if type(value) ~= "table" then
-		return nil
-	end
-	if value.link ~= nil then
-		return { link = value.link }
-	end
-	local attrs = {}
+local function merge_user_attrs(base, value)
+	local attrs = vim.deepcopy(base)
+	local explicit_bold = false
 	for key, attr in pairs(value) do
 		if key == "fg" or key == "bg" then
-			attrs[key] = type(attr) == "string" and hex_to_number(attr) or attr
+			local parsed = parse_color_value(attr)
+			if parsed ~= nil then
+				attrs[key] = parsed
+			end
 		elseif key == "bold" or key == "italic" or key == "underline" then
-			if attr == true then
-				attrs[key] = true
+			if type(attr) == "boolean" then
+				if key == "bold" then
+					explicit_bold = true
+				end
+				if attr then
+					attrs[key] = true
+				else
+					attrs[key] = nil
+				end
 			end
 		end
 	end
-	return attrs
+	return attrs, explicit_bold
 end
 
 local function cell_header_config()
@@ -115,19 +133,24 @@ local function cell_header_config()
 end
 
 local function build_state_attrs(state, value, bold_global)
+	if type(value) == "table" and type(value.link) == "string" and value.link ~= "" then
+		return { link = value.link }
+	end
 	local attrs
 	local explicit_bold = false
-	if value ~= nil then
-		attrs = user_value_attrs(value)
-		if type(value) == "table" then
-			explicit_bold = value.bold ~= nil
+	if type(value) == "string" then
+		local parsed = parse_hex_color(value)
+		if parsed ~= nil then
+			attrs = { fg = parsed }
+		else
+			attrs = default_state_attrs(state)
 		end
-	end
-	if attrs == nil then
+	elseif type(value) == "table" then
+		-- Attribute-table overrides merge onto the resolved default/colorscheme
+		-- attrs so e.g. `{ bold = false }` keeps the default fg.
+		attrs, explicit_bold = merge_user_attrs(default_state_attrs(state), value)
+	else
 		attrs = default_state_attrs(state)
-	end
-	if attrs.link ~= nil then
-		return { link = attrs.link }
 	end
 	if not explicit_bold then
 		if bold_global then
@@ -136,10 +159,28 @@ local function build_state_attrs(state, value, bold_global)
 			attrs.bold = nil
 		end
 	end
-	if attrs.bold == false then
-		attrs.bold = nil
-	end
 	return attrs
+end
+
+local function legacy_alias_attrs(state, attrs, bold_global)
+	local effective
+	if type(attrs) == "table" and attrs.link ~= nil then
+		local target = vim.api.nvim_get_hl(0, { name = attrs.link, link = false })
+		if type(target) == "table" and next(target) ~= nil and target.link == nil then
+			effective = vim.deepcopy(target)
+		else
+			-- Link target missing/undefined: legacy aliases must still be
+			-- concrete attribute copies, so fall back to the legacy hex.
+			effective = legacy_fallback_attrs(state)
+			if bold_global then
+				effective.bold = true
+			end
+		end
+	else
+		effective = vim.deepcopy(type(attrs) == "table" and attrs or {})
+	end
+	effective.link = nil
+	return effective
 end
 
 -- Resolve + apply cell header highlight groups from the merged config.
@@ -154,22 +195,12 @@ function M.setup_cell_highlights()
 		vim.api.nvim_set_hl(0, STATE_HIGHLIGHTS[state], attrs)
 		resolved[state] = attrs
 	end
-	local function legacy_attrs(canonical)
-		local attrs = vim.api.nvim_get_hl(0, { name = canonical, link = false })
-		if type(attrs) == "table" and next(attrs) ~= nil and attrs.link == nil then
-			return attrs
-		end
-		local raw = vim.api.nvim_get_hl(0, { name = canonical, link = true })
-		if type(raw) == "table" and raw.link then
-			return { link = raw.link }
-		end
-		return {}
-	end
-	-- Legacy aliases preserved as attribute copies of Idle / Success (Ok).
-	local idle_attrs = legacy_attrs(STATE_HIGHLIGHTS.idle)
-	local success_attrs = legacy_attrs(STATE_HIGHLIGHTS.success)
-	vim.api.nvim_set_hl(0, "PyworksCellNumberUnrun", idle_attrs)
-	vim.api.nvim_set_hl(0, "PyworksCellNumberExecuted", success_attrs)
+	-- Legacy aliases preserved as attribute copies of Idle / Success (Ok),
+	-- never as unresolved links.
+	local idle_attrs = legacy_alias_attrs("idle", resolved.idle, cfg.bold)
+	local success_attrs = legacy_alias_attrs("success", resolved.success, cfg.bold)
+	vim.api.nvim_set_hl(0, "PyworksCellNumberUnrun", vim.deepcopy(idle_attrs))
+	vim.api.nvim_set_hl(0, "PyworksCellNumberExecuted", vim.deepcopy(success_attrs))
 	-- Historical name used in proposal §4.2 migration notes.
 	vim.api.nvim_set_hl(0, "PyworksCellHeaderOk", vim.deepcopy(success_attrs))
 	return resolved
