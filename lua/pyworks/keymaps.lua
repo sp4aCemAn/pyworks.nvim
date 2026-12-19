@@ -288,6 +288,9 @@ local function wait_for_cell_completion(bufnr, callback, opts)
 					vim.notify("[DEBUG] Timeout reached, dumping extmarks:", vim.log.levels.DEBUG)
 					debug_dump_extmarks(bufnr)
 				end
+				pcall(function()
+					require("pyworks.notebook.presentation").render(bufnr)
+				end)
 				callback(false, "timeout")
 				return
 			end
@@ -312,6 +315,9 @@ local function wait_for_cell_completion(bufnr, callback, opts)
 						vim.log.levels.DEBUG
 					)
 				end
+				pcall(function()
+					require("pyworks.notebook.presentation").render(bufnr)
+				end)
 				callback(true)
 				return
 			end
@@ -604,6 +610,13 @@ function M.setup_buffer_keymaps()
 					schedule_next()
 					return
 				end
+
+				-- Plant stable cell identity / register presentation triggers
+				-- for cells that actually dispatch.
+				pcall(function()
+					require("pyworks.core.output_model").plant_cell(bufnr, cell)
+					require("pyworks.notebook.presentation").setup_buffer(bufnr)
+				end)
 
 				-- Mark executed only for cells that actually dispatch
 				ui.mark_cell_executed(cell.index)

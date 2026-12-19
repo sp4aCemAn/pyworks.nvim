@@ -100,6 +100,67 @@ keymaps.lua is law: `^molten` prefix matching nondeterministically hits
 scalar; invalidated on BufEnter except while a notebook reload is in
 flight (recursion guard check).
 
+## Output model + reserved inline figures (Slice 1c)
+
+First cut of the redesign (`docs/GRAPH_OUTPUT_UI_REDESIGN.md` §2.1/§3.1–3.4):
+
+- **`core/output_model.lua`** — per-buffer state keyed by bufnr, updated from
+  `core/cell_model` (read-only cells; never `# %%` scans). Zero-width identity
+  extmarks in namespace `pyworks_output` sit on each cell's marker line (line
+  1 for the preamble) when a cell is dispatched or observed; `cell_id =
+  "c"..extmark_id` survives line shifts and merge drops the vanished record.
+  Records copy live layout, parse Molten status rows (`Out[N]: ✓ Done` /
+  `✗ Failed` / `Running` / `* On Hold` / `Never Run` / `[OLD]`), and hold
+  `outputs` (seeded `kind = "text"` / error seed `located=false`,
+  `truncated=false`), `output_kind`, `figures` (`kind = "image"`), and an
+  `error_history` ring (20) ready for Slice 3. No UI, no dispatch decisions.
+  Cleanup fires on `BufDelete`, `BufWipeout`, `BufReadPost` (reload) and User
+  `MoltenDeinitPost`; `M.plant_cell` / `M.set_figures` / `M.observe` are the
+  dispatch/observation entry points.
+- **`notebook/inline_figure.lua`** — reserved block, one extmark in
+  `pyworks_output`. Mid-buffer cell (end line E < line_count): anchor on line
+  E+1 (`anchor.row = E`) with `virt_lines_above = true`. End-of-buffer cell:
+  anchor on the last line (row E-1) with plain `virt_lines`; when Molten's
+  extmark-id set on that row changes, the reservation is re-created after it
+  so creation order (the same-row virt_lines stacking rule) keeps pyworks rows
+  below Molten's status/output rows. Filler rows = `H + 1` per rendered figure
+  (`H` image rows + caption row), one placeholder row per degraded/too-small
+  figure, and one surplus row for `max_figures` overflow
+  (`… N more figures — <leader>ji zoom · <leader>jw save`). Placement is
+  recomputed every render from live state: `m` = Molten `virt_lines` rows on
+  the cell end line, `screen_row = screenpos(win, E, 1).row`, and
+  `image top row = screen_row + 1 + m + Σ preceding (H + 1)`. The image.nvim
+  object (id `virt-<path>`, public mutable `geometry`,
+  `with_virtual_padding`, `render_offset_top`, `overlap`) is re-parented, not
+  duplicated: `geometry.y = E - 1`, `geometry.width/height` from
+  `compute_sizing` (window width − 2, native, `max_width`; aspect capped by
+  `min(max_height, max_height_pct × window height)`, never upscaled; below
+  `min_height` placeholder), `render_offset_top = 1 + m + preceding`,
+  `with_virtual_padding = false`, `overlap = nil`, then `render()`. Filler
+  height reconciles to `rendered_geometry.height` after first render.
+  Surplus/placeholder images are cleared and parked offscreen. Missing
+  expected fields/ids fall back to stock Molten rendering with one warning via
+  `core.notifications`; degraded capability renders one-line placeholders;
+  `none` leaves Molten's status row only. `M.clear(bufnr)` removes reservations
+  on delete/wipeout/reload/deinit.
+- **`notebook/presentation.lua`** — composition root for now (surface resolver
+  lands in Slice 2): reads optional `output.surfaces.image` / `output.inline`
+  with defaults `inline` + `reserve`. Owns triggers: `VimResized`/`WinScrolled`
+  via scheduled refresh of active buffers, cleanup on
+  `BufDelete`/`BufWipeout`/`User MoltenDeinitPost`, and renders from the
+  existing 150 ms `TextChanged` debounce in `ui.setup_buffer`. The existing
+  completion callback in `keymaps.lua` (`wait_for_cell_completion` success and
+  timeout) calls `presentation.render(bufnr)` until Slice 3 events replace it;
+  run-all dispatch/cell_engine.plant_cell plant identities. The
+  `Out[N]: ✓ Done`/`"molten-extmarks"` completion contract is unchanged.
+
+Guarded by `tests/output_model_spec.lua` (identity/follow/merge, parser shapes,
+error history seed, cleanup incl. F16 `BufWipeout`, read-only cells) and
+`tests/inline_figure_spec.lua` (stub image.nvim recording renders;
+with_virtual_padding red→green, H+1 fillers, mid/end/two-figure formulas,
+end-of-buffer re-create, edit follow, reconciliation, max_figures, placeholder/
+fallback/none, cleanup/triggers).
+
 ## UI (ui.lua)
 
 `number_cells` (line 79): virt-text `[Cell N: code|markdown]` in

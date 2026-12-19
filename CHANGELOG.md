@@ -6,6 +6,21 @@ All notable changes to pyworks.nvim will be documented in this file.
 
 ### Added
 
+- **Reserved inline figure blocks fix image overlap (Slice 1c)**: figures now
+  reserve their own `virt_lines` block after the cell instead of drawing over
+  code. Mid-buffer cells anchor the block above the next line; last-cell
+  figures anchor on the final line and are re-created after Molten's status
+  extmark so they always stack below it. Molten's image.nvim objects are
+  re-parented (`with_virtual_padding = false`, geometry/render offset from live
+  state) rather than duplicated; figure geometry is capped by configurable
+  width/height/min-height/max-figure rules (defaults: max 3 inline, 30 rows,
+  60% window height) with a placeholder/surplus row and reconciliation to the
+  rendered height. A first-cut `core/output_model.lua` tracks stable per-cell
+  identity extmarks, Molten status rows, figure records, and seeded
+  output/error-history fields for later slices; `notebook/presentation.lua`
+  owns the resize/scroll/TextChanged refresh triggers and cleanup on
+  delete/wipeout/reload/deinit. Caption interaction keys arrive in Slice 4.
+
 - **Configurable keymap schema**: every `<leader>j*`/`<leader>m*` binding is now
   addressed by a stable action id and remappable/disable-able through
   `setup({ keymaps = { <id> = "<lhs>" } })` (set an id to `false` to drop it).
