@@ -29,6 +29,15 @@ describe("integration", function()
 
 	describe("plugin lifecycle", function()
 		it("should setup with default config and register all commands", function()
+			-- PyworksReloadNotebook is registered by the plugin loader
+			-- (plugin/pyworks.lua), which minimal_init does not source. Load it
+			-- for this registry assertion, then restore the globals/autocmds
+			-- so the rest of this spec stays clean.
+			local plugin_path = vim.fn.fnamemodify(vim.fn.getcwd(), ":p") .. "plugin/pyworks.lua"
+			local loaded_before = vim.g.loaded_pyworks
+			vim.g.loaded_pyworks = nil
+			vim.cmd("source " .. vim.fn.fnameescape(plugin_path))
+
 			pyworks.setup()
 
 			local expected_commands = {
@@ -54,11 +63,22 @@ describe("integration", function()
 				"PyworksRunCellAdvance",
 				"PyworksFormatMarkdownCell",
 				"PyworksDebugExtmarks",
+				"PyworksOutputDebug",
+				"PyworksReloadNotebook",
 			}
 
+			local missing = {}
 			for _, cmd in ipairs(expected_commands) do
-				assert.are.equal(2, vim.fn.exists(":" .. cmd), "Missing command: " .. cmd)
+				if vim.fn.exists(":" .. cmd) ~= 2 then
+					missing[#missing + 1] = cmd
+				end
 			end
+
+			pcall(vim.api.nvim_del_augroup_by_name, "Pyworks")
+			pcall(vim.api.nvim_del_user_command, "PyworksReloadNotebook")
+			vim.g.loaded_pyworks = loaded_before
+
+			assert.same({}, missing, "Missing commands")
 		end)
 
 		it("should prevent double setup", function()
@@ -133,6 +153,8 @@ describe("integration", function()
 				"pyworks.diagnostics",
 				"pyworks.commands.create",
 				"pyworks.dependencies",
+				"pyworks.notebook.output_debug",
+				"pyworks.image.visibility",
 			}
 
 			for _, mod in ipairs(modules) do
@@ -1060,6 +1082,32 @@ describe("integration", function()
 
 			-- Close it
 			vim.api.nvim_feedkeys("q", "x", false)
+		end)
+	end)
+
+	describe("PyworksOutputDebug command", function()
+		it("dumps a human report and a json report without error", function()
+			pyworks.setup()
+			local notices = {}
+			local orig_notify = vim.notify
+			vim.notify = function(msg)
+				table.insert(notices, tostring(msg))
+			end
+			local ok, err = pcall(vim.cmd, "PyworksOutputDebug")
+			vim.notify = orig_notify
+			assert.is_true(ok, "PyworksOutputDebug failed: " .. tostring(err))
+			local output = table.concat(notices, "\n")
+			assert.is_truthy(output:match("Pyworks output debug"))
+
+			notices = {}
+			vim.notify = function(msg)
+				table.insert(notices, tostring(msg))
+			end
+			local ok_json, err_json = pcall(vim.cmd, "PyworksOutputDebug json")
+			vim.notify = orig_notify
+			assert.is_true(ok_json, "PyworksOutputDebug json failed: " .. tostring(err_json))
+			local decoded = vim.json.decode(table.concat(notices, "\n"))
+			assert.equals("pyworks.output_debug/1", decoded.schema)
 		end)
 	end)
 end)

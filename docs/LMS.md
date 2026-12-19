@@ -5,7 +5,16 @@
 > sections BEFORE ending any session that changed something meaningful.
 > Keep it lean — prune stale entries, date everything, link don't inline.
 
-Last updated: 2026-12-08
+Last updated: 2026-12-19
+
+## Current state (2026-12-19)
+
+- **Slice 1a+1b implemented, uncommitted on `ws/slice1b`** (graph/image output
+  redesign; model deepseek-v4.1-flash): `image/visibility.lua` (focus/suspend/
+  buffer policy, async tmux capture + toolbox repair, 500 ms active-window
+  fallback), flipped image.nvim visibility defaults, `notebook/output_debug.lua`
+  + `:PyworksOutputDebug [json]`, health section, new specs. Details:
+  `docs/internals/execution.md`; human D1–D4 classification still pending.
 
 ## What this project is
 

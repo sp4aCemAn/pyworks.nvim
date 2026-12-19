@@ -90,6 +90,81 @@ function M.check()
 		end
 	end
 
+	health.start("Image Visibility")
+
+	-- Honest tmux / toolbox / visibility state (full capability report lands
+	-- in the image/capability slice; this keeps the inspector and health
+	-- agreeing on the exact tmux facts).
+	local ok_vis, visibility = pcall(require, "pyworks.image.visibility")
+	if ok_vis and type(visibility) == "table" and type(visibility.get_tmux_info) == "function" then
+		local ok_info, info = pcall(visibility.get_tmux_info)
+		if ok_info and type(info) == "table" then
+			if info.is_tmux then
+				health.info(
+					string.format(
+						"tmux: session=%s window=%s pane=%s (captured window=%s)",
+						tostring(info.session_name or "unknown"),
+						tostring(info.window_name or "unknown"),
+						tostring(info.pane_id or "unknown"),
+						tostring(info.window_id or "unknown")
+					)
+				)
+				if info.capture_pending then
+					health.info("tmux probe still pending (async startup capture)")
+				end
+				if info.repaired_tmux_marker then
+					health.info(
+						"Toolbox repair: derived socket-shaped TMUX marker "
+							.. tostring(info.repaired_marker or "(set)")
+					)
+				end
+				if info.repaired_tmux_pane then
+					local tmux_env = type(info.env) == "table" and info.env or {}
+					health.info("Toolbox repair: resolved TMUX_PANE=" .. tostring(tmux_env.TMUX_PANE or "unknown"))
+				end
+				if info.focus_events == "on" then
+					health.ok("tmux focus-events: on (event-driven hide/show on focus change)")
+				elseif info.focus_events == "off" or info.focus_events == "unknown" then
+					health.warn(
+						string.format(
+							"tmux focus-events: %s — using the %s ms active-window fallback while figures are rendered",
+							tostring(info.focus_events),
+							tostring(info.poll_interval_ms or 500)
+						),
+						{ "Add 'set -g focus-events on' to ~/.tmux.conf for event-driven hiding" }
+					)
+				end
+				if info.allow_passthrough == "on" or info.allow_passthrough == "all" then
+					health.ok("tmux allow-passthrough: on")
+				elseif info.allow_passthrough == "off" or info.allow_passthrough == "unknown" then
+					health.warn(
+						"tmux allow-passthrough: " .. tostring(info.allow_passthrough),
+						{ "Add 'set -g allow-passthrough on' to ~/.tmux.conf so inline images can render" }
+					)
+				end
+				if info.fallback_timer_running then
+					health.info("Visibility fallback timer active (figures rendered under tmux)")
+				end
+			else
+				health.info("Multiplexer: none (not running under tmux)")
+			end
+		end
+	else
+		health.info("Image visibility probe unavailable")
+	end
+
+	local ok_img, image = pcall(require, "image")
+	if ok_img and type(image) == "table" and type(image.state) == "table" and type(image.state.options) == "table" then
+		local options = image.state.options
+		health.info(
+			string.format(
+				"image.nvim options: window_overlap_clear_enabled=%s tmux_show_only_in_active_window=%s",
+				tostring(options.window_overlap_clear_enabled),
+				tostring(options.tmux_show_only_in_active_window)
+			)
+		)
+	end
+
 	health.start("Language Support")
 
 	-- Check Python

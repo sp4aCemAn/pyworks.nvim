@@ -16,6 +16,7 @@ local POST_SETUP_DELAY_MS = 500 -- Delay after environment setup before detectio
 -- Dependencies
 local dependencies = require("pyworks.dependencies")
 local error_handler = require("pyworks.core.error_handler")
+local visibility = require("pyworks.image.visibility")
 
 -- Forward declaration: defined below, called from setup() (the manual
 -- commands used to register at module load — a known wart)
@@ -266,6 +267,10 @@ function M.configure_dependencies(opts)
 	vim.validate({ opts = { opts, "table", true } })
 	opts = opts or {}
 
+	-- Visibility policy is independent of who owns image.setup (pyworks or
+	-- the user's lazy spec). Idempotent; normally already set up in setup().
+	visibility.setup(opts)
+
 	-- Configure Molten with optimal settings (only if molten is available)
 	if not opts.skip_molten and vim.fn.exists(":MoltenInit") == 2 then
 		set_default_molten_opt("molten_image_provider", "image.nvim")
@@ -319,6 +324,7 @@ function M.configure_dependencies(opts)
 	-- idempotent and respects skip_image, lazy.nvim user config, and the
 	-- backend override — never stomps a user-provided setup).
 	dependencies.configure_image(opts)
+	visibility.refresh()
 end
 
 -- Setup function
@@ -365,6 +371,11 @@ function M.setup(opts)
 		(opts.molten and opts.molten.virt_text_max_lines) or default_config.molten.virt_text_max_lines
 	)
 	set_default_molten_opt("molten_output_win_max_width", 999999)
+
+	-- Image visibility policy + tmux toolbox repair/capture start early, before
+	-- image.nvim can be required, so a stripped TMUX/TMUX_PANE is repaired in
+	-- time for image.nvim's module-load tmux detection and pane-origin lookup.
+	visibility.setup(opts)
 
 	-- Ensure all dependencies are installed and configured
 	-- This handles molten-nvim, image.nvim, and jupytext CLI automatically
@@ -479,6 +490,26 @@ function M.setup(opts)
 
 	-- Debug: Molten extmark dump (single registration; was per-FileType in keymaps)
 	require("pyworks.keymaps").register_debug_commands()
+
+	vim.api.nvim_create_user_command("PyworksOutputDebug", function(cmd_opts)
+		local mode = vim.trim(cmd_opts.args or "")
+		if mode ~= "" and mode ~= "json" then
+			vim.notify("Usage: :PyworksOutputDebug [json]", vim.log.levels.WARN)
+			return
+		end
+		local ok, text = pcall(require("pyworks.notebook.output_debug").run, { json = mode == "json" })
+		if not ok then
+			vim.notify("PyworksOutputDebug failed: " .. tostring(text), vim.log.levels.ERROR)
+			return
+		end
+		vim.notify(text, vim.log.levels.INFO)
+	end, {
+		nargs = "?",
+		complete = function()
+			return { "json" }
+		end,
+		desc = "Dump output placement and tmux visibility diagnostics (json for agents)",
+	})
 
 	register_manual_commands()
 end

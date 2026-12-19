@@ -6,6 +6,22 @@ All notable changes to pyworks.nvim will be documented in this file.
 
 ### Added
 
+- **`:PyworksOutputDebug` placement-and-visibility inspector**: dumps the
+  current cell's `molten-extmarks`/`pyworks_output` extmarks on its anchor
+  rows, every image.nvim image object (`id`, `geometry`, `rendered_geometry`,
+  flags), the computed expected top row from the reserved-block formula, and
+  the tmux environment (captured pane/window, `allow-passthrough`,
+  `focus-events`, toolbox repair flags, fallback timer state).
+  `:PyworksOutputDebug json` emits the machine-readable report for agents.
+  All tmux values come from the async startup capture — the inspector runs no
+  blocking subprocess on the UI thread. (`notebook/output_debug.lua`; pure
+  formatter unit-tested in `tests/output_debug_spec.lua`.)
+- **`:checkhealth pyworks` image-visibility section**: reports the tmux
+  session/window/pane, honest `focus-events` and `allow-passthrough` state with
+  the exact `set -g …` fixes when off, toolbox-repair results, and image.nvim's
+  visibility defaults. (The full capability verdict/`:PyworksCapabilities`
+  report arrives in the capability slice.)
+
 - **Configurable keymap schema**: every `<leader>j*`/`<leader>m*` binding is now
   addressed by a stable action id and remappable/disable-able through
   `setup({ keymaps = { <id> = "<lhs>" } })` (set an id to `false` to drop it).
@@ -36,6 +52,26 @@ All notable changes to pyworks.nvim will be documented in this file.
 
 ### Fixed
 
+- **Inline figures no longer persist across tmux windows**: pyworks now owns the
+  image visibility policy independently of who called `image.setup` (its own
+  defaults or a user lazy.nvim spec) — figures are cleared on
+  `FocusLost`/`VimSuspend`/buffer leave and re-rendered on return. When the
+  tmux server has `focus-events` off or it cannot be determined, a 500 ms
+  fallback compares the active tmux window with the window captured at startup;
+  it runs only while figures are rendered/held hidden under tmux (no timer when
+  idle or outside tmux), and it only clears when the active window actually
+  differs. image.nvim's pyworks defaults flip to
+  `window_overlap_clear_enabled = true` and
+  `tmux_show_only_in_active_window = true` (explicit user lazy specs/opts still
+  win).
+- **Toolbox tmux repair built in**: when `TERM` starts with `tmux` and `TMUX`
+  was stripped (container/toolbox), pyworks derives the socket-shaped `TMUX`
+  marker and resolves `TMUX_PANE` itself before image.nvim loads, so image.nvim
+  recognizes tmux and its pane-origin lookup targets this pane instead of the
+  session's active pane. `TMUX_PANE` resolution is async; image.nvim setup waits
+  only when that repair is in flight. State is cleaned up on `BufDelete`/
+  `BufWipeout`, `WinClosed`, `MoltenDeinitPost` and exit, with the fallback
+  timer stopped whenever no figures are active.
 - **Run-all no longer hijacks or errors on a foreign buffer after the last
   cell (`keymaps.lua`)**: the `<leader>jR` completion path parked the cursor
   at the last cell without the per-iteration current-buffer revalidation the

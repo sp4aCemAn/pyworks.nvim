@@ -174,4 +174,52 @@ describe("health", function()
 		combined = table.concat(messages("ok"), "\n")
 		assert.is_truthy(combined:match("Python virtual environment found at /proj/%.myvenv"))
 	end)
+
+	it("reports tmux visibility state honestly with exact fixes", function()
+		local saved_visibility = package.loaded["pyworks.image.visibility"]
+		local saved_image = package.loaded["image"]
+		package.loaded["pyworks.image.visibility"] = {
+			get_tmux_info = function()
+				return {
+					is_tmux = true,
+					env = { TMUX_PANE = "%1" },
+					session_name = "main",
+					window_name = "nvim",
+					pane_id = "%1",
+					window_id = "@1",
+					focus_events = "off",
+					allow_passthrough = "off",
+					poll_interval_ms = 500,
+					capture_pending = false,
+					fallback_timer_running = false,
+				}
+			end,
+		}
+		package.loaded["image"] = {
+			state = { options = { window_overlap_clear_enabled = true, tmux_show_only_in_active_window = true } },
+		}
+
+		health.check()
+
+		package.loaded["pyworks.image.visibility"] = saved_visibility
+		package.loaded["image"] = saved_image
+
+		local warns = table.concat(messages("warn"), "\n")
+		assert.is_truthy(warns:match("focus%-events: off"))
+		assert.is_truthy(warns:match("allow%-passthrough: off"))
+		local advice_lines = {}
+		for _, args in ipairs(calls.warn) do
+			if type(args[2]) == "table" then
+				for _, line in ipairs(args[2]) do
+					table.insert(advice_lines, tostring(line))
+				end
+			end
+		end
+		local advice = table.concat(advice_lines, "\n")
+		assert.is_truthy(advice:match("set %-g focus%-events on"))
+		assert.is_truthy(advice:match("set %-g allow%-passthrough on"))
+		local infos = table.concat(messages("info"), "\n")
+		assert.is_truthy(infos:match("window_overlap_clear_enabled=true"))
+		assert.is_truthy(infos:match("tmux_show_only_in_active_window=true"))
+	end)
 end)

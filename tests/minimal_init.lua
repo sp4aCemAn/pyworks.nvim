@@ -59,6 +59,10 @@ vim.env.XDG_CONFIG_HOME = test_home .. "/config"
 vim.env.XDG_CACHE_HOME = test_home .. "/cache"
 vim.env.TMPDIR = test_home .. "/tmp"
 vim.env.HOME = test_home .. "/home"
+-- Keep unit tests hermetic from a host tmux: visibility setup starts an async
+-- tmux capture when TMUX is present. Tests that exercise tmux pin these vars.
+vim.env.TMUX = nil
+vim.env.TMUX_PANE = nil
 
 -- Add plenary to runtimepath if available
 if plenary_path then

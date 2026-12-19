@@ -4,6 +4,7 @@
 local M = {}
 
 local utils = require("pyworks.utils")
+local visibility = require("pyworks.image.visibility")
 
 -- Detect terminal backend for image rendering
 -- Returns: backend name (string), is_supported (boolean), detection_info (string)
@@ -123,6 +124,18 @@ function M.configure_image(opts)
 		return true, "already configured", { did_setup = false }
 	end
 
+	-- Toolbox repair (TERM=tmux* with a stripped TMUX) alongside the async
+	-- TMUX_PANE resolution. If the pane lookup is still in flight, defer image
+	-- setup until it lands so image.nvim's module-load pane-origin lookup sees
+	-- TMUX_PANE (otherwise it targets the session's active pane).
+	visibility.repair_tmux_env(opts)
+	if visibility.needs_tmux_env_wait() then
+		visibility.when_tmux_ready(function()
+			M.configure_image(opts)
+		end)
+		return true, "waiting for tmux environment", { did_setup = false, pending = true }
+	end
+
 	-- Defer to a user-provided lazy config: if the user wired image.nvim
 	-- through lazy.nvim with their own setup (`config` fn or `opts`), calling
 	-- ours here would pre-empt theirs (and a later double-setup errors out).
@@ -147,6 +160,7 @@ function M.configure_image(opts)
 	end
 	if img.state and img.state.backend then
 		configured = true
+		visibility.attach_image_module(img)
 		return true, "already initialized", { did_setup = false, backend = img.state.backend }
 	end
 	if type(img.setup) ~= "function" then
@@ -179,10 +193,10 @@ function M.configure_image(opts)
 		max_height = 40,
 		max_height_window_percentage = math.huge,
 		max_width_window_percentage = math.huge,
-		window_overlap_clear_enabled = false,
+		window_overlap_clear_enabled = true,
 		window_overlap_clear_ft_ignore = { "cmp_menu", "cmp_docs", "" },
 		editor_only_render_when_focused = false,
-		tmux_show_only_in_active_window = false,
+		tmux_show_only_in_active_window = true,
 	})
 	if not setup_ok then
 		local err_msg = setup_err and tostring(setup_err) or "unknown error"
@@ -190,6 +204,7 @@ function M.configure_image(opts)
 	end
 
 	configured = true
+	visibility.attach_image_module(img)
 	local status_msg
 	if opts.image_backend then
 		status_msg = string.format("Image.nvim: Configured (%s backend)", backend)

@@ -14,29 +14,35 @@
 ## setup() sequence (order matters)
 
 ```
-setup(opts)                                init.lua:199
- ├─ set molten globals EARLY               init.lua:209  (before MoltenInit reads them)
- ├─ dependencies.setup(opts)               init.lua:215 → defer 100ms → ensure_dependencies()
- ├─ vim.defer_fn(configure_dependencies)   init.lua:220  ← THE DEFERRED-INIT TRAP
- ├─ global <leader>pi / <ps> keymaps       init.lua:225
- ├─ validate_config(opts)  (warn, don't crash)   init.lua:69
- ├─ config = tbl_deep_extend(default_config, opts)  init.lua
+setup(opts)                                init.lua:331
+ ├─ validate_config(opts) / merge config
+ ├─ set molten globals EARLY               (before MoltenInit reads them; defaults-only)
+ ├─ visibility.setup(opts)                 image/visibility.lua — toolbox tmux repair +
+ │                                          async startup capture + hide/show autocmds
+ │                                          (before image.nvim can be required)
+ ├─ dependencies.setup(opts)               → defer 100ms → ensure_dependencies()
+ ├─ vim.defer_fn(configure_dependencies)   ← THE DEFERRED-INIT TRAP
+ ├─ global <leader>pi / <ps> keymaps
  ├─ cache.configure / notifications.configure / python.configure
  │   / packages.configure / cell_engine.configure / state.init+start_session
- ├─ python.setup_python_host() if unset    init.lua
- ├─ vim.g.pyworks_setup_complete = true    init.lua:213-ish
+ ├─ python.setup_python_host() if unset
+ ├─ vim.g.pyworks_setup_complete = true
  ├─ require("pyworks.commands.create")     registers create commands
+ ├─ PyworksOutputDebug                      placement/tmux inspector (json arg)
  └─ Pyworks{Next,Prev,...}Cell commands    (inside setup)
 ```
 
-`configure_dependencies` (init.lua:122) does three things:
-- sets ~12 `vim.g.molten_*` globals (only if `:MoltenInit` exists)
+`configure_dependencies` does:
+- calls `visibility.setup(opts)` (idempotent; normally already done in setup)
+- sets ~12 `vim.g.molten_*` globals defaults-only (only if `:MoltenInit` exists)
 - registers a `MoltenKernelReady` autocmd that runs a pandas width snippet
   via `MoltenEvaluateArgument` +500ms — **races user evaluations**; see
   execution.md §ready-hook (own augroup, re-invocation-safe)
-- calls `jupytext.configure_notebook_handler()` (init.lua via
-  `notebook/jupytext.lua:390`) — installs `BufReadCmd`/`BufWriteCmd` for
-  .ipynb — and optionally `image.setup()`.
+- calls `jupytext.configure_notebook_handler()` — installs
+  `BufReadCmd`/`BufWriteCmd` for .ipynb — and optionally `image.setup()`
+  (pyworks defaults: `window_overlap_clear_enabled = true`,
+  `tmux_show_only_in_active_window = true`; a user lazy spec with
+  `config`/`opts` still wins) then `visibility.refresh()`.
 
 ## The deferred-init trap (bit us in the container e2e)
 
@@ -51,10 +57,13 @@ synchronously first (test/env/run_scenarios.lua) — that call is idempotent
 ## Commands register inside setup() (fixed v0.4.0)
 
 All user commands (`PyworksSetup/Sync/Status/Add/Remove/List/Diagnostics/
-Help`, the cell-op commands, `PyworksDebugExtmarks`, create/format
-commands) register inside `setup()` — requiring the modules no longer has
-registration side effects. `tests/integration_spec.lua` asserts the full
-expected command list — update it with any command addition.
+Help`, the cell-op commands, `PyworksDebugExtmarks`, `PyworksOutputDebug`,
+create/format commands) register inside `setup()` — requiring the modules no
+longer has registration side effects. `PyworksReloadNotebook` is the
+exception: it lives in `plugin/pyworks.lua` next to the notebook reload
+implementation. `tests/integration_spec.lua` asserts the full expected
+command list (sourcing the plugin loader for that one command) — update it
+with any command addition.
 
 ## Invariants
 

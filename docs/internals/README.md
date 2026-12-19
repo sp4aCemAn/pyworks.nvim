@@ -78,6 +78,8 @@ Point an agent here to answer "how does this plugin work" without reading
 | `dependencies.lua` | lazy.nvim dep checks, image backend | startup |
 | `commands/create.lua` | PyworksNewPython{,Notebook} | notebooks |
 | `health.lua` / `diagnostics.lua` | :checkhealth / :PyworksDiagnostics | infrastructure |
+| `image/visibility.lua` | figure hide/show policy, tmux capture/repair, fallback timer | execution |
+| `notebook/output_debug.lua` | :PyworksOutputDebug placement/tmux inspector | execution |
 
 ## Evaluations
 
