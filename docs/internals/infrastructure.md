@@ -92,9 +92,13 @@ in `protected_call`; library code uses notifications module.
 module loads, deps via `dependencies.check_health`,
 venv/essentials (sync `is_package_installed` probes — slow but
 user-invoked and timeout-bounded), host sanity, cache stats, autocmd
-presence. `:PyworksDiagnostics` (diagnostics.lua) — human buffer dump
-(cwd `.venv`-centric; note: doesn't use `get_project_paths`,
-intentionally cwd-scoped). Prefer extending health.lua.
+presence, and the shared capability verdict/fixes/surfaces/matplotlib
+status. `:PyworksDiagnostics` (diagnostics.lua) — human buffer dump;
+resolves the venv through the same project-aware `get_project_paths` +
+`preferred_venv_name` logic and reports the same capability fields
+(guarded so partial capability stubs cannot crash either surface). Both
+use `image/capability.lua` as the single verdict source; prefer extending
+health.lua.
 
 ## Invariants
 

@@ -341,6 +341,27 @@ require("pyworks").setup({
 })
 ```
 
+Legacy config aliases migrate with a one-release notice (new keys win):
+`image_backend` → `image.backend`, `skip_image` → `image.enabled`,
+`skip_molten` → `execution.transport`, and `molten.virt_text_max_lines` →
+`output.inline.max_text_lines`; `auto_detect` was removed. Invalid values warn
+with the dotted key and fall back to defaults.
+
+Some Slice 2 keys are validated and reported now but take effect in later
+renderer/execution slices: the opt-in float/panel renderers (`output.float.*`,
+`output.panel.*`, and `output.surfaces.* = "float"|"split"` beyond the current
+Molten inline output), `output.artifacts.*`, `output.stale_on_edit`, and
+execution timeout/abort/auto-init/polling options (`execution.cell_timeout_ms`,
+`on_timeout`, `abort_run_all_on_repeat`, `auto_init`, `poll_interval_ms`). Under
+the Molten transport, non-inline `output.surfaces.text` values warn and fall
+back to `"inline"`.
+
+Cell header highlights use `ui.cell_header.colors` to configure the canonical
+global groups `PyworksCellHeader<State>` (states: idle, queued, running,
+success, error, timeout, interrupted, stale, partial); legacy
+`PyworksCellNumberUnrun`/`PyworksCellNumberExecuted` and `PyworksCellHeaderOk`
+remain aliases of idle/success.
+
 ## How It Works
 
 ### Zero-Configuration Experience

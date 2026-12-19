@@ -40,6 +40,48 @@ local function resolve_venv_path()
 	return venv_path or (project_dir .. "/" .. preferred)
 end
 
+-- Guarded capability helpers: a stubbed/partial capability module must never
+-- crash the health report. The real module owns the headline/format strings;
+-- these fallbacks only apply when a hook is missing or raises.
+local function safe_capability_call(capability, name, ...)
+	if type(capability) ~= "table" or type(capability[name]) ~= "function" then
+		return false, nil
+	end
+	return pcall(capability[name], ...)
+end
+
+local function capability_headline(capability, report)
+	local ok, headline = safe_capability_call(capability, "headline", report)
+	if ok and type(headline) == "string" and headline ~= "" then
+		return headline
+	end
+	return string.format(
+		"Image capability: %s (backend=%s, terminal=%s, multiplexer=%s)",
+		tostring(report.level or "none"),
+		tostring(report.backend or "none"),
+		tostring(report.terminal or "unknown"),
+		tostring(report.multiplexer or "none")
+	)
+end
+
+local function capability_format_matplotlib(capability, status)
+	local ok, text = safe_capability_call(capability, "format_matplotlib", status)
+	if ok and type(text) == "string" and text ~= "" then
+		return text
+	end
+	local state = type(status) == "table" and status.status or "pending"
+	if state == "installed" then
+		return "Matplotlib in project venv: installed"
+	elseif state == "missing" then
+		return "Matplotlib in project venv: MISSING — install with `pip install matplotlib`"
+	elseif state == "no_venv" then
+		return "Matplotlib in project venv: no project venv found (will be created on setup)"
+	elseif state == "error" then
+		return "Matplotlib in project venv: probe error"
+	end
+	return "Matplotlib in project venv: pending (async probe running; re-run to see result)"
+end
+
 function M.check()
 	local health = vim.health or require("health")
 
@@ -97,34 +139,52 @@ function M.check()
 	-- plus the async project-venv matplotlib probe status.
 	local ok_cap, capability = pcall(require, "pyworks.image.capability")
 	if ok_cap and type(capability) == "table" then
-		pcall(capability.ensure_matplotlib_probe)
-		local rok, report = pcall(capability.get)
+		safe_capability_call(capability, "ensure_matplotlib_probe")
+		local rok, report = safe_capability_call(capability, "get")
 		if rok and type(report) == "table" then
-			local headline = capability.headline(report)
+			local headline = capability_headline(capability, report)
+			local msg = headline
+			if report.reason then
+				msg = msg .. " — " .. tostring(report.reason)
+			end
+			local fixes = {}
+			if type(report.fixes) == "table" then
+				for _, fix in ipairs(report.fixes) do
+					fixes[#fixes + 1] = tostring(fix)
+				end
+			end
 			if report.level == "full" then
 				health.ok(headline)
 			elseif report.level == "degraded" then
-				local msg = headline
-				if report.reason then
-					msg = msg .. " — " .. tostring(report.reason)
-				end
-				local advice = {}
-				for _, fix in ipairs(report.fixes or {}) do
-					advice[#advice + 1] = tostring(fix)
-				end
-				if #advice > 0 then
-					health.warn(msg, advice)
+				if #fixes > 0 then
+					health.warn(msg, fixes)
 				else
 					health.warn(msg)
 				end
 			else
-				local msg = headline
-				if report.reason then
-					msg = msg .. " — " .. tostring(report.reason)
+				-- health.info takes a single message (no advice table); inline
+				-- any fixes so the verdict fields stay complete.
+				if #fixes > 0 then
+					msg = msg .. " — fix: " .. table.concat(fixes, "; ")
 				end
 				health.info(msg)
 			end
-			local mathtext = capability.format_matplotlib(report.matplotlib)
+			local surfaces = type(report.surfaces) == "table" and report.surfaces or {}
+			for _, kind in ipairs({ "text", "error", "image" }) do
+				local entry = surfaces[kind]
+				if type(entry) == "table" then
+					health.info(
+						string.format(
+							"output.surfaces.%s: configured=%s resolved=%s (%s)",
+							kind,
+							tostring(entry.configured),
+							tostring(entry.resolved),
+							tostring(entry.reason)
+						)
+					)
+				end
+			end
+			local mathtext = capability_format_matplotlib(capability, report.matplotlib)
 			local matstate = type(report.matplotlib) == "table" and report.matplotlib.status or "pending"
 			if matstate == "installed" then
 				health.ok(mathtext)

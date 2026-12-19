@@ -25,8 +25,10 @@ All notable changes to pyworks.nvim will be documented in this file.
   (`image/capability.lua`/`image/backend.lua`): one `full`/`degraded`/`none`
   decision for terminal, multiplexer, backend, ImageMagick and headless, with
   exact fixes (`set -g allow-passthrough on`, `set -g focus-events on`,
-  install ImageMagick, terminal/sixel hints), shown identically by
-  `:checkhealth pyworks` ("Graph & image output") and `:PyworksDiagnostics`.
+  install ImageMagick, terminal/sixel hints), reported with the same verdict,
+  fixes, resolved surfaces and matplotlib status by `:checkhealth pyworks`
+  ("Graph & image output"), `:PyworksDiagnostics` and `:PyworksCapabilities`
+  (human display details differ slightly between the two views).
   Includes an async matplotlib-in-project-venv probe. Unsupported terminals
   are no longer reported as "Missing dependencies … :Lazy sync" and iTerm2 is
   never recommended. image.nvim setup moved out of `dependencies.configure_image`

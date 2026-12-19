@@ -346,6 +346,8 @@ All settings are optional. Here are the available options with their defaults:
       output = {
         surfaces = {
           text = "inline",              -- "inline"|"float"|"split"|"none"
+                                        --   (Molten era: non-inline warns
+                                        --   and falls back to "inline")
           error = "float",              -- "inline"|"float"|"split"|"notify"|"none"
           image = "inline",             -- "inline"|"placeholder"|"float"|"split"|"none"
         },
@@ -390,8 +392,10 @@ All settings are optional. Here are the available options with their defaults:
       skip_jupytext = false,  -- Skip jupytext setup (set true if using jupytext.nvim)
       skip_keymaps = false,   -- Skip keymap setup (define your own)
       -- Legacy aliases (one-release notice; new keys win):
-      -- image_backend -> image.backend, skip_image -> image.enabled=false,
-      -- skip_molten -> execution.transport="none"
+      -- image_backend -> image.backend, skip_image -> image.enabled,
+      -- skip_molten -> execution.transport,
+      -- molten.virt_text_max_lines -> output.inline.max_text_lines;
+      -- auto_detect was removed.
 
       -- Remap any default binding by action id, or disable with false.
       -- Defaults are prefix-free so none wait on 'timeoutlen'.
@@ -401,6 +405,37 @@ All settings are optional. Here are the available options with their defaults:
       },
     })
 <
+
+LEGACY ALIASES AND SCHEMA-ONLY KEYS~
+
+Legacy config aliases migrate with a one-release notice; new keys win:
+`image_backend` -> `image.backend`, `skip_image` -> `image.enabled`,
+`skip_molten` -> `execution.transport`, and `molten.virt_text_max_lines` ->
+`output.inline.max_text_lines`. `auto_detect` was removed. Invalid values warn
+with the dotted key and fall back to defaults before any consumer sees the
+merged config.
+
+Some Slice 2 keys are validated and reported now but take effect in later
+renderer/execution slices: the opt-in float/panel surfaces
+(`output.float.*`, `output.panel.*`, `output.surfaces.* = "float"|"split"`
+beyond the current Molten inline output), `output.artifacts.*`,
+`output.stale_on_edit`, and execution timeout/abort/auto-init/polling options
+(`execution.cell_timeout_ms`, `on_timeout`, `abort_run_all_on_repeat`,
+`auto_init`, `poll_interval_ms`). Under the Molten transport, non-inline
+`output.surfaces.text` values warn and fall back to `"inline"`.
+
+CELL HEADER HIGHLIGHTS~
+
+`ui.cell_header` configures the canonical global highlight groups
+`PyworksCellHeader<State>` for the nine states (idle queued running success
+error timeout interrupted stale partial). Values are `nil` (colorscheme
+default), a `"#RRGGBB"` string, an attribute table
+`{ fg, bg, bold, italic, underline }`, or `{ link = "Group" }`. Defaults link
+to DiagnosticOk/Error/Warn/Info and Comment, with a legacy
+background-dependent hex fallback. `PyworksCellNumberUnrun` and
+`PyworksCellNumberExecuted` remain attribute aliases of idle/success, and
+`PyworksCellHeaderOk` is a success alias. Groups are applied from `setup()`
+and re-applied on `ColorScheme`/`OptionSet background`.
 
 PROJECT DETECTION~
 

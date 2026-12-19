@@ -88,6 +88,48 @@ local function check_plugin_dependencies()
 	return results
 end
 
+-- Guarded capability helpers: a stubbed/partial capability module must never
+-- crash the diagnostics buffer. The real module owns the headline/format
+-- strings; these fallbacks only apply when a hook is missing or raises.
+local function safe_capability_call(capability, name, ...)
+	if type(capability) ~= "table" or type(capability[name]) ~= "function" then
+		return false, nil
+	end
+	return pcall(capability[name], ...)
+end
+
+local function capability_headline(capability, report)
+	local ok, headline = safe_capability_call(capability, "headline", report)
+	if ok and type(headline) == "string" and headline ~= "" then
+		return headline
+	end
+	return string.format(
+		"Image capability: %s (backend=%s, terminal=%s, multiplexer=%s)",
+		tostring(report.level or "none"),
+		tostring(report.backend or "none"),
+		tostring(report.terminal or "unknown"),
+		tostring(report.multiplexer or "none")
+	)
+end
+
+local function capability_format_matplotlib(capability, status)
+	local ok, text = safe_capability_call(capability, "format_matplotlib", status)
+	if ok and type(text) == "string" and text ~= "" then
+		return text
+	end
+	local state = type(status) == "table" and status.status or "pending"
+	if state == "installed" then
+		return "Matplotlib in project venv: installed"
+	elseif state == "missing" then
+		return "Matplotlib in project venv: MISSING — install with `pip install matplotlib`"
+	elseif state == "no_venv" then
+		return "Matplotlib in project venv: no project venv found (will be created on setup)"
+	elseif state == "error" then
+		return "Matplotlib in project venv: probe error"
+	end
+	return "Matplotlib in project venv: pending (async probe running; re-run to see result)"
+end
+
 -- Check Python dependencies
 local function check_python_dependencies()
 	local results = {}
@@ -203,10 +245,8 @@ function M.run_diagnostics()
 	-- as :checkhealth "Graph & image output" and :PyworksCapabilities).
 	local ok_cap, capability = pcall(require, "pyworks.image.capability")
 	if ok_cap and type(capability) == "table" then
-		if type(capability.ensure_matplotlib_probe) == "function" then
-			pcall(capability.ensure_matplotlib_probe)
-		end
-		local rok, cap_report = pcall(capability.get, { config = loaded_config })
+		safe_capability_call(capability, "ensure_matplotlib_probe")
+		local rok, cap_report = safe_capability_call(capability, "get", { config = loaded_config })
 		if rok and type(cap_report) == "table" then
 			local surfaces = type(cap_report.surfaces) == "table" and cap_report.surfaces or {}
 			for _, kind in ipairs({ "text", "error", "image" }) do
@@ -242,16 +282,16 @@ function M.run_diagnostics()
 					)
 				)
 			end
-			table.insert(report, "  " .. capability.headline(cap_report))
+			table.insert(report, "  " .. capability_headline(capability, cap_report))
 			if cap_report.reason then
 				table.insert(report, "  Capability reason: " .. tostring(cap_report.reason))
 			end
-			for _, fix in ipairs(cap_report.fixes or {}) do
-				table.insert(report, "  Capability fix: " .. tostring(fix))
+			if type(cap_report.fixes) == "table" then
+				for _, fix in ipairs(cap_report.fixes) do
+					table.insert(report, "  Capability fix: " .. tostring(fix))
+				end
 			end
-			if type(capability.format_matplotlib) == "function" then
-				table.insert(report, "  " .. capability.format_matplotlib(cap_report.matplotlib))
-			end
+			table.insert(report, "  " .. capability_format_matplotlib(capability, cap_report.matplotlib))
 		else
 			table.insert(report, "  Capability report unavailable")
 		end

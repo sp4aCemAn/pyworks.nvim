@@ -20,6 +20,28 @@ describe("integration", function()
 		package.loaded["pyworks.ui"] = nil
 		package.loaded["pyworks.diagnostics"] = nil
 		package.loaded["pyworks.keymaps"] = nil
+		package.loaded["pyworks.dependencies"] = nil
+		package.loaded["pyworks.core.output_surface"] = nil
+		package.loaded["pyworks.core.output_model"] = nil
+		package.loaded["pyworks.image.capability"] = nil
+		package.loaded["pyworks.image.backend"] = nil
+		package.loaded["pyworks.image.visibility"] = nil
+		package.loaded["pyworks.notebook.presentation"] = nil
+		package.loaded["pyworks.notebook.inline_figure"] = nil
+		package.loaded["pyworks.notebook.output_debug"] = nil
+
+		-- Deterministic capability state: reset anything left by an earlier
+		-- test and pin matplotlib so ensure_matplotlib_probe never schedules a
+		-- stray async probe callback.
+		local cap_ok, capability = pcall(require, "pyworks.image.capability")
+		if cap_ok and type(capability) == "table" then
+			if type(capability._reset_matplotlib_probe) == "function" then
+				capability._reset_matplotlib_probe()
+			end
+			if type(capability._set_matplotlib_state) == "function" then
+				capability._set_matplotlib_state({ status = "no_venv", detail = "test stub" })
+			end
+		end
 		pyworks = require("pyworks")
 	end)
 
@@ -1116,34 +1138,111 @@ describe("integration", function()
 	end)
 
 	describe("PyworksCapabilities command", function()
-		it("reports a human verdict and a json capability report", function()
-			pyworks.setup()
+		it("reports a deterministic human verdict and json capability report", function()
+			local env_keys = {
+				"TERM",
+				"TERM_PROGRAM",
+				"KITTY_WINDOW_ID",
+				"GHOSTTY_RESOURCES_DIR",
+				"WEZTERM_PANE",
+				"ITERM_SESSION_ID",
+				"TMUX",
+				"TMUX_PANE",
+				"ZELLIJ",
+				"ZELLIJ_SESSION_NAME",
+				"DISPLAY",
+				"WAYLAND_DISPLAY",
+			}
+			local saved_env = {}
+			for _, key in ipairs(env_keys) do
+				saved_env[key] = vim.env[key]
+			end
+			local saved_notify = vim.notify
+			local saved_list_uis = vim.api.nvim_list_uis
+			local saved_capability = package.loaded["pyworks.image.capability"]
 			local notices = {}
-			local orig_notify = vim.notify
-			vim.notify = function(msg)
-				table.insert(notices, tostring(msg))
-			end
-			local ok, err = pcall(vim.cmd, "PyworksCapabilities")
-			vim.notify = orig_notify
-			assert.is_true(ok, "PyworksCapabilities failed: " .. tostring(err))
-			local output = table.concat(notices, "\n")
-			assert.is_truthy(output:match("Pyworks capabilities %(pyworks%.capabilities/1%)"))
-			assert.is_truthy(output:match("Image capability:"))
+			local output_human, output_json, ok_human, err_human, ok_json, err_json
 
-			notices = {}
-			vim.notify = function(msg)
-				table.insert(notices, tostring(msg))
+			local run_ok, run_err = pcall(function()
+				for _, key in ipairs(env_keys) do
+					vim.env[key] = nil
+				end
+				vim.env.TERM = "xterm-256color"
+				vim.api.nvim_list_uis = function()
+					return {}
+				end
+				pyworks.setup()
+				local capability = require("pyworks.image.capability")
+				capability._reset_matplotlib_probe()
+				capability._set_matplotlib_state({
+					status = "installed",
+					python = "/proj/.venv/bin/python3",
+				})
+				vim.notify = function(msg)
+					table.insert(notices, tostring(msg))
+				end
+
+				notices = {}
+				ok_human, err_human = pcall(vim.cmd, "PyworksCapabilities")
+				output_human = table.concat(notices, "\n")
+
+				notices = {}
+				ok_json, err_json = pcall(vim.cmd, "PyworksCapabilities json")
+				output_json = table.concat(notices, "\n")
+			end)
+
+			for _, key in ipairs(env_keys) do
+				vim.env[key] = saved_env[key]
 			end
-			local ok_json, err_json = pcall(vim.cmd, "PyworksCapabilities json")
-			vim.notify = orig_notify
+			vim.notify = saved_notify
+			vim.api.nvim_list_uis = saved_list_uis
+			local cap_ok, capability = pcall(require, "pyworks.image.capability")
+			if cap_ok and type(capability) == "table" then
+				if type(capability._reset_matplotlib_probe) == "function" then
+					capability._reset_matplotlib_probe()
+				end
+				if type(capability._set_matplotlib_state) == "function" then
+					capability._set_matplotlib_state({ status = "no_venv", detail = "test stub" })
+				end
+			end
+			package.loaded["pyworks.image.capability"] = saved_capability
+
+			assert.is_true(run_ok, tostring(run_err))
+			assert.is_true(ok_human, "PyworksCapabilities failed: " .. tostring(err_human))
 			assert.is_true(ok_json, "PyworksCapabilities json failed: " .. tostring(err_json))
-			local decoded = vim.json.decode(table.concat(notices, "\n"))
+
+			assert.is_truthy(output_human:find("Pyworks capabilities (pyworks.capabilities/1)", 1, true))
+			assert.is_truthy(
+				output_human:find("Image capability: none (backend=none, terminal=unknown, multiplexer=none)", 1, true)
+			)
+			assert.is_truthy(output_human:find("Reason: headless (no UI)", 1, true))
+			assert.is_truthy(output_human:find("Fixes: none", 1, true))
+			assert.is_truthy(output_human:find("text: configured=inline resolved=inline (default)", 1, true))
+			assert.is_truthy(output_human:find("error: configured=float resolved=none (headless)", 1, true))
+			assert.is_truthy(output_human:find("image: configured=inline resolved=none (headless)", 1, true))
+			assert.is_truthy(
+				output_human:find("Matplotlib in project venv: installed (/proj/.venv/bin/python3)", 1, true)
+			)
+
+			local decoded = vim.json.decode(output_json)
 			assert.equals("pyworks.capabilities/1", decoded.schema)
-			assert.is_string(decoded.level)
-			assert.is_string(decoded.backend)
-			assert.is_string(decoded.terminal)
-			assert.is_string(decoded.multiplexer)
-			assert.is_table(decoded.fixes)
+			assert.equals("none", decoded.level)
+			assert.equals("none", decoded.backend)
+			assert.equals("unknown", decoded.terminal)
+			assert.equals("none", decoded.multiplexer)
+			assert.equals("headless (no UI)", decoded.reason)
+			assert.same({}, decoded.fixes)
+			assert.equals("inline", decoded.surfaces.text.configured)
+			assert.equals("inline", decoded.surfaces.text.resolved)
+			assert.equals("default", decoded.surfaces.text.reason)
+			assert.equals("float", decoded.surfaces.error.configured)
+			assert.equals("none", decoded.surfaces.error.resolved)
+			assert.equals("headless", decoded.surfaces.error.reason)
+			assert.equals("inline", decoded.surfaces.image.configured)
+			assert.equals("none", decoded.surfaces.image.resolved)
+			assert.equals("headless", decoded.surfaces.image.reason)
+			assert.equals("installed", decoded.matplotlib.status)
+			assert.equals("/proj/.venv/bin/python3", decoded.matplotlib.python)
 		end)
 	end)
 end)
