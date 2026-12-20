@@ -9,12 +9,24 @@ Last updated: 2026-12-19
 
 ## Current state (2026-12-19)
 
-- **Slice 1a+1b implemented, uncommitted on `ws/slice1b`** (graph/image output
-  redesign; model deepseek-v4.1-flash): `image/visibility.lua` (focus/suspend/
-  buffer policy, async tmux capture + toolbox repair, 500 ms active-window
-  fallback), flipped image.nvim visibility defaults, `notebook/output_debug.lua`
-  + `:PyworksOutputDebug [json]`, health section, new specs. Details:
-  `docs/internals/execution.md`; human D1–D4 classification still pending.
+- **Graph/image output redesign Slices 1a/1b/1c + 2 committed on `staging`**
+  (model deepseek-v4.1-flash; `d78590d` was Slice 2 + remediation; nothing
+  pushed): config schema/validation, capability report
+  (`:PyworksCapabilities`), surface resolver, header colors, visibility
+  policy, reserved inline figure blocks, inspector/health.
+- **Intermittent figure persistence fix merged into `staging@020001d`**
+  (`ws/vis-fix-core` + `ws/vis-fix-render` + docs): poll timer keeps alive for
+  any live/pending image object, compares tmux window **and pane**, non-shallow
+  `image:clear(false)` (stops overlap-scheduler resurrection), retries failed
+  clears/renders, window/tab/buffer visibility events, hidden/detached buffers
+  park offscreen instead of rendering screen-absolute over dashboards;
+  `MoltenDeinitPost` cleanup targets `ev.buf` consistently. Docs:
+  `docs/internals/execution.md`; tests pass (host), human tmux/Ghostty eyeball
+  checklist still pending (switching tmux windows/panes + snacks dashboard).
+- **Container e2e verified 2026-12-19**: build + warm + `./test/container.sh e2e`
+  run clean on staging@d78590d, `e2e.status = 2` (7/9; two known-upstream Molten
+  failures). Re-run after `020001d` blocked because Docker daemon was stopped;
+  image/sandbox state preserved.
 
 ## What this project is
 
@@ -239,14 +251,15 @@ Neovim ≥ 0.10. Entry points: `plugin/pyworks.lua` (autocmds) and
 
 ## Active threads / open issues
 
-1. **OPEN: inline graph bugs (2026-11-27, post-image-fix)**: plots
-   render but (a) overlap buffer text and (b) persist across tmux
-   window switches. Runtime confirmed at 7b50314 (no-stomp live, user
-   opts correct) — bugs are deeper in molten/image.nvim behavior.
-   Full debug state, environment topology, and leads:
-   `docs/HANDOFF_IMAGE_BUGS.md` (tracked handoff doc — read it
-   FIRST for this thread). Immediate leads: image.nvim
-   with_virtual_padding extmark inspection; tmux `focus-events on`.
+1. **Graph persistence fix on `staging@020001d` — human tmux/Ghostty
+   verification pending**: overlap fixed by reserved inline blocks (Slice
+   1c); intermittent tmux window/pane/dashboard persistence fixed by the
+   visibility poll/clear/guard work (see current state). Verify in the live
+   Ghostty → tmux → toolbox chain: switch tmux windows/panes with
+   `focus-events` off/on, open snacks dashboard over a figure buffer, scroll/
+   close nvim; `:PyworksOutputDebug [json]` shows `active_pane`,
+   `pane_matches`, `effective_poll_ms`, `fallback_timer`. Background:
+   `docs/HANDOFF_IMAGE_BUGS.md`.
 2. **KNOWN-UPSTREAM (red e2e steps)**: vanilla Molten receives only the
    first 2–3 iopub messages inside a headless pynvim host; `stream` output
    never arrives. Repro + elimination matrix (ipykernel 6/7, pyzmq 26/27,
