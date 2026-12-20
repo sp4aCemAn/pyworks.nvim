@@ -157,6 +157,30 @@ local function degraded_placeholder_capability(capability, reason)
 	return { level = "degraded", reason = reason }
 end
 
+local function notify_visibility_refresh()
+	local ok, visibility = pcall(require, "pyworks.image.visibility")
+	if ok and type(visibility) == "table" and type(visibility.refresh) == "function" then
+		pcall(visibility.refresh)
+	end
+end
+
+local function is_displayed_in_current_tab(bufnr)
+	local ok_wins, wins = pcall(vim.api.nvim_tabpage_list_wins, 0)
+	if not ok_wins or type(wins) ~= "table" then
+		return false
+	end
+	for _, win in ipairs(wins) do
+		local ok_valid, valid = pcall(vim.api.nvim_win_is_valid, win)
+		if ok_valid and valid then
+			local ok_buf, buf = pcall(vim.api.nvim_win_get_buf, win)
+			if ok_buf and buf == bufnr then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 local function refresh_all()
 	if scheduled then
 		return
@@ -165,7 +189,11 @@ local function refresh_all()
 	vim.schedule(function()
 		scheduled = false
 		for bufnr in pairs(active) do
-			if vim.api.nvim_buf_is_valid(bufnr) and vim.api.nvim_buf_is_loaded(bufnr) then
+			if
+				vim.api.nvim_buf_is_valid(bufnr)
+				and vim.api.nvim_buf_is_loaded(bufnr)
+				and is_displayed_in_current_tab(bufnr)
+			then
 				pcall(M.render, bufnr)
 			end
 		end
@@ -198,6 +226,7 @@ function M.render(bufnr, opts)
 
 	if surface == "none" then
 		inline_figure.clear(bufnr)
+		notify_visibility_refresh()
 		return {
 			skipped = true,
 			reason = config.resolution.reason or "figures-none",
@@ -207,6 +236,7 @@ function M.render(bufnr, opts)
 	end
 	if surface == "inline" and mode == "none" then
 		inline_figure.clear(bufnr)
+		notify_visibility_refresh()
 		return {
 			skipped = true,
 			reason = "figures-none",
@@ -231,6 +261,7 @@ function M.render(bufnr, opts)
 		else
 			-- float/split renderers arrive in Slices 4/4b; no inline block now.
 			inline_figure.clear(bufnr)
+			notify_visibility_refresh()
 			return {
 				skipped = true,
 				reason = "non-inline surface",
@@ -240,7 +271,9 @@ function M.render(bufnr, opts)
 		end
 	end
 	inline_opts.capability = capability
-	return inline_figure.render(bufnr, inline_opts)
+	local result = inline_figure.render(bufnr, inline_opts)
+	notify_visibility_refresh()
+	return result
 end
 
 --- Register a buffer for VimResized/WinScrolled refresh. Idempotent.
@@ -258,6 +291,7 @@ function M.cleanup(bufnr)
 	active[bufnr] = nil
 	pcall(inline_figure.clear, bufnr)
 	pcall(output_model.reset, bufnr)
+	notify_visibility_refresh()
 	return true
 end
 
@@ -275,6 +309,13 @@ vim.api.nvim_create_autocmd({ "VimResized", "WinScrolled" }, {
 		refresh_all()
 	end,
 	desc = "Pyworks: re-render inline figure geometry on resize/scroll",
+})
+vim.api.nvim_create_autocmd("BufEnter", {
+	group = trigger_group,
+	callback = function()
+		refresh_all()
+	end,
+	desc = "Pyworks: re-render inline figures when a buffer becomes visible again",
 })
 vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {
 	group = trigger_group,

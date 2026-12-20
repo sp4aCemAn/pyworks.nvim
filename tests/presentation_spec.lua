@@ -10,6 +10,7 @@ describe("notebook presentation routing", function()
 	local saved_pyworks
 	local saved_capability
 	local saved_image
+	local saved_visibility
 	local original_render
 	local original_clear
 	local render_calls
@@ -50,6 +51,7 @@ describe("notebook presentation routing", function()
 		saved_pyworks = package.loaded["pyworks"]
 		saved_capability = package.loaded["pyworks.image.capability"]
 		saved_image = package.loaded["image"]
+		saved_visibility = package.loaded["pyworks.image.visibility"]
 		cell_engine = require("pyworks.core.cell_engine")
 		cell_engine.configure({ cell_marker = "# %%" })
 		package.loaded["pyworks.notebook.presentation"] = nil
@@ -86,6 +88,7 @@ describe("notebook presentation routing", function()
 		package.loaded["pyworks"] = saved_pyworks
 		package.loaded["pyworks.image.capability"] = saved_capability
 		package.loaded["image"] = saved_image
+		package.loaded["pyworks.image.visibility"] = saved_visibility
 		cell_engine.configure({ cell_marker = "# %%" })
 	end)
 
@@ -269,6 +272,30 @@ describe("notebook presentation routing", function()
 			assert.is_not_nil(placeholder_call)
 			assert.equals("degraded", placeholder_call.opts.capability.level)
 			assert.equals("placeholder mode", placeholder_call.opts.capability.reason)
+		end)
+	end)
+
+	describe("visibility refresh notification", function()
+		it("calls visibility.refresh after rendering and after clearing", function()
+			local refresh_calls = 0
+			package.loaded["pyworks.image.visibility"] = {
+				refresh = function()
+					refresh_calls = refresh_calls + 1
+				end,
+			}
+			local ok, err = pcall(function()
+				local _, call = render_with({ headless = false })
+				assert.is_not_nil(call)
+				assert.is_true(refresh_calls >= 1, "render must notify visibility.refresh")
+
+				local before_clear = refresh_calls
+				set_config({ output = { surfaces = { image = "none" } } })
+				local skipped = render_with({ headless = false })
+				assert.is_true(skipped.skipped)
+				assert.is_true(refresh_calls > before_clear, "clear must notify visibility.refresh too")
+			end)
+			package.loaded["pyworks.image.visibility"] = saved_visibility
+			assert.is_true(ok, tostring(err))
 		end)
 	end)
 

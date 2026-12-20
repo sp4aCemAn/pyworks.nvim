@@ -678,8 +678,8 @@ vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {
 vim.api.nvim_create_autocmd("User", {
 	group = cleanup_group,
 	pattern = "MoltenDeinitPost",
-	callback = function()
-		local bufnr = vim.api.nvim_get_current_buf()
+	callback = function(ev)
+		local bufnr = ev and type(ev.buf) == "number" and ev.buf > 0 and ev.buf or vim.api.nvim_get_current_buf()
 		M.reset(bufnr)
 	end,
 	desc = "Pyworks: clear output model state on Molten deinit",
