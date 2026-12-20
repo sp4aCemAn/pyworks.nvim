@@ -482,6 +482,81 @@ describe("notebook inline_figure", function()
 		end)
 	end)
 
+	describe("hidden buffer and window guards", function()
+		it("parks images without rendering when the buffer is not displayed in the current tab", function()
+			stamp_molten(1, { "Out[1]: ✓ Done 0.1s" })
+			install_stub()
+			local img = make_image("a", { y = 1, image_width = 160, image_height = 80 })
+			local dashboard = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_set_current_buf(dashboard)
+
+			local result = render_inline()
+			assert.equals(0, #render_calls, "hidden buffer must not draw pixels")
+			assert.is_nil(img.window, "parked image has no window")
+			assert.equals(-10000, img.geometry.x)
+			assert.equals(-10000, img.geometry.y)
+			assert.is_true(result.hidden)
+			assert.is_false(result.displayed)
+			local entry = inline_figure.get_state(bufnr)
+			assert.is_not_nil(entry)
+			assert.equals(img, entry.hidden[img.id], "hidden bookkeeping tracks parked image")
+			assert.is_nil(entry.applied[img.id], "parked image must not stay marked applied")
+			local marks = reservation_marks()
+			assert.equals(1, #marks, "reservation block is preserved while hidden")
+			assert.equals(6, #marks[1].rows)
+			assert.is_true(#clear_calls >= 1, "parking clears rendered pixels")
+
+			vim.api.nvim_set_current_buf(bufnr)
+			local restored = render_inline()
+			assert.equals(1, #render_calls, "becoming visible renders again")
+			assert.equals(img.id, render_calls[1].id)
+			assert.equals(win, img.window)
+			assert.is_false(restored.hidden)
+			assert.is_true(restored.displayed)
+			entry = inline_figure.get_state(bufnr)
+			assert.is_nil(entry.hidden[img.id])
+			assert.is_not_nil(entry.applied[img.id])
+			assert.equals(0, img.geometry.x)
+			assert.equals(1, img.geometry.y)
+			vim.api.nvim_buf_delete(dashboard, { force = true })
+		end)
+
+		it("presentation.render returns a parked result for a hidden buffer without drawing", function()
+			stamp_molten(1, { "Out[1]: ✓ Done 0.1s" })
+			install_stub()
+			local img = make_image("a", { y = 1, image_width = 160, image_height = 80 })
+			local dashboard = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_set_current_buf(dashboard)
+
+			local result = render_presentation()
+			assert.is_true(result.hidden)
+			assert.is_false(result.displayed)
+			assert.equals(0, #render_calls)
+			assert.is_nil(img.window)
+			assert.equals(1, #reservation_marks())
+			vim.api.nvim_buf_delete(dashboard, { force = true })
+		end)
+
+		it("never renders with an invalid window and always records the live window on success", function()
+			stamp_molten(1, { "Out[1]: ✓ Done 0.1s" })
+			install_stub()
+			local img = make_image("a", { y = 1, image_width = 160, image_height = 80 })
+
+			local bogus = render_inline({ window = 999999 })
+			assert.is_true(bogus.hidden)
+			assert.equals(0, #render_calls)
+			assert.is_nil(img.window)
+			assert.equals(-10000, img.geometry.x)
+			assert.is_true(1 <= #clear_calls)
+
+			img.window = 12345
+			local visible = render_inline({ window = win })
+			assert.is_false(visible.hidden)
+			assert.equals(1, #render_calls)
+			assert.equals(win, img.window, "img.window is updated to the valid visible window")
+		end)
+	end)
+
 	describe("capability and fallback", function()
 		it("renders one placeholder row for degraded capability without drawing images", function()
 			stamp_molten(1, { "Out[1]: ✓ Done 0.1s" })
@@ -509,13 +584,15 @@ describe("notebook inline_figure", function()
 		it("capability none leaves only the Molten status row (no reservation extmark)", function()
 			stamp_molten(1, { "Out[1]: ✓ Done 0.1s" })
 			install_stub()
-			make_image("a", { y = 1, image_width = 160, image_height = 80 })
+			local img = make_image("a", { y = 1, image_width = 160, image_height = 80 })
 			render_inline()
 			assert.equals(1, #reservation_marks())
 
 			render_inline({ capability = { level = "none", reason = "headless" } })
 			assert.equals(0, #reservation_marks())
 			assert.equals(1, #render_calls, "capability none must not draw")
+			assert.equals(img, inline_figure.get_state(bufnr).hidden[img.id], "capability none parks the image")
+			assert.is_true(vim.tbl_contains(clear_calls, img.id), "capability none clears rendered pixels")
 		end)
 
 		it("missing image.nvim falls back to one-line placeholders from model figures", function()
@@ -546,6 +623,11 @@ describe("notebook inline_figure", function()
 			assert.is_true(result.fallback)
 			assert.equals(0, #reservation_marks())
 			assert.is_true(img.with_virtual_padding, "stock Molten rendering left untouched")
+			assert.is_true(vim.tbl_contains(clear_calls, img.id), "discovered image pixels cleared on fallback")
+			local entry = inline_figure.get_state(bufnr)
+			assert.is_not_nil(entry)
+			assert.is_nil(entry.applied[img.id])
+			assert.is_nil(entry.hidden[img.id])
 			local joined = table.concat(notes, "\n")
 			assert.is_truthy(joined:match("inline figure reserved block unavailable"))
 			assert.is_truthy(joined:match("falling back to Molten rendering"))
@@ -570,9 +652,10 @@ describe("notebook inline_figure", function()
 			bufnr = make_lines({ "# %%", "plot()", "# %%", "x = 1" })
 			stamp_molten(1, { "Out[1]: ✓ Done 0.1s" })
 			install_stub()
-			make_image("a", { y = 1, image_width = 160, image_height = 80 })
+			local img = make_image("a", { y = 1, image_width = 160, image_height = 80 })
 			render_presentation()
 			assert.equals(1, #reservation_marks())
+			return img
 		end
 
 		it("cleans up on BufDelete and BufWipeout", function()
@@ -594,9 +677,43 @@ describe("notebook inline_figure", function()
 			vim.api.nvim_exec_autocmds("BufReadPost", { buffer = bufnr })
 			assert_cleaned("BufReadPost")
 
-			prime()
+			local img = prime()
+			local before_clear = #clear_calls
 			assert.is_true(inline_figure.clear(bufnr))
 			assert.is_nil(inline_figure.get_state(bufnr))
+			assert.is_true(#clear_calls > before_clear, "clear removes rendered image pixels")
+			assert.is_true(vim.tbl_contains(clear_calls, img.id))
+		end)
+
+		it("MoltenDeinitPost targets the event buffer rather than the current buffer", function()
+			prime()
+			local other = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_buf_set_lines(other, 0, -1, false, { "# %%", "y = 2" })
+			output_model.plant_cell(other, 1)
+			vim.api.nvim_set_current_buf(other)
+			assert.equals(other, vim.api.nvim_get_current_buf())
+
+			local events = {
+				{ group = "PyworksInlineFigure" },
+				{ group = "PyworksPresentation" },
+				{ group = "PyworksOutputModel" },
+			}
+			for _, spec in ipairs(events) do
+				local autocmds = vim.api.nvim_get_autocmds({
+					group = spec.group,
+					event = "User",
+					pattern = "MoltenDeinitPost",
+				})
+				assert.is_true(#autocmds > 0, spec.group .. " must register MoltenDeinitPost")
+				for _, au in ipairs(autocmds) do
+					assert.is_function(au.callback)
+					au.callback({ buf = bufnr })
+				end
+			end
+			assert_cleaned("MoltenDeinitPost ev.buf")
+			assert.is_not_nil(output_model._state[other], "non-target buffer state must stay intact")
+			assert.equals(other, vim.api.nvim_get_current_buf(), "event buffer must not change current buffer")
+			vim.api.nvim_buf_delete(other, { force = true })
 		end)
 
 		it("presentation owns VimResized/WinScrolled triggers and refreshes active buffers", function()
@@ -649,6 +766,66 @@ describe("notebook inline_figure", function()
 			end
 			assert.is_true(found_resize)
 			assert.is_true(found_scroll)
+		end)
+
+		it("does not refresh buffers hidden behind another buffer or in another tab", function()
+			prime()
+			local original_render = inline_figure.render
+			local calls = 0
+			inline_figure.render = function(b, opts)
+				calls = calls + 1
+				return original_render(b, opts)
+			end
+			local original_list_uis = vim.api.nvim_list_uis
+			local original_capability = package.loaded["pyworks.image.capability"]
+			vim.api.nvim_list_uis = function()
+				return { { id = 1 } }
+			end
+			package.loaded["pyworks.image.capability"] = {
+				get = function()
+					return { level = "full" }
+				end,
+			}
+			local dashboard = vim.api.nvim_create_buf(false, true)
+			local other_tab_buf = vim.api.nvim_create_buf(false, true)
+			local ok, err = pcall(function()
+				vim.api.nvim_set_current_buf(dashboard)
+				vim.wait(100)
+				calls = 0
+				vim.api.nvim_exec_autocmds("VimResized", {})
+				vim.wait(200)
+				assert.equals(0, calls, "hidden buffer must not refresh on VimResized")
+				vim.api.nvim_exec_autocmds("WinScrolled", {})
+				vim.wait(200)
+				assert.equals(0, calls, "hidden buffer must not refresh on WinScrolled")
+
+				-- Notebook still displayed in tab 1, but current tab is tab 2.
+				vim.api.nvim_set_current_buf(bufnr)
+				local original_tab = vim.api.nvim_get_current_tabpage()
+				vim.cmd("tabnew")
+				vim.api.nvim_set_current_buf(other_tab_buf)
+				vim.wait(100)
+				calls = 0
+				vim.api.nvim_exec_autocmds("VimResized", {})
+				vim.wait(200)
+				assert.equals(0, calls, "buffer visible only in another tab must not refresh")
+				vim.cmd("tabclose")
+				assert.equals(original_tab, vim.api.nvim_get_current_tabpage())
+				vim.wait(500, function()
+					return calls > 0
+				end, 10)
+				assert.is_true(calls > 0, "returning to the tab restores/refreshes the visible buffer")
+			end)
+			vim.api.nvim_list_uis = original_list_uis
+			package.loaded["pyworks.image.capability"] = original_capability
+			inline_figure.render = original_render
+			if vim.api.nvim_buf_is_valid(dashboard) then
+				vim.api.nvim_buf_delete(dashboard, { force = true })
+			end
+			if vim.api.nvim_buf_is_valid(other_tab_buf) then
+				vim.api.nvim_buf_delete(other_tab_buf, { force = true })
+			end
+			assert.is_true(ok, tostring(err))
 		end)
 	end)
 end)

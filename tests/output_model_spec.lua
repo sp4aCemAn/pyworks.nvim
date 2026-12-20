@@ -331,6 +331,33 @@ describe("core output_model", function()
 			vim.api.nvim_buf_delete(other, { force = true })
 		end)
 
+		it("MoltenDeinitPost cleans the event buffer rather than the current buffer", function()
+			local target = make_buf({ "# %%", "x = 1" })
+			local current = make_buf({ "# %%", "y = 2" })
+			vim.api.nvim_set_current_buf(current)
+			model.plant_cell(target, 1)
+			model.plant_cell(current, 1)
+			assert.is_not_nil(model._state[target])
+			assert.is_not_nil(model._state[current])
+
+			local autocmds = vim.api.nvim_get_autocmds({
+				group = "PyworksOutputModel",
+				event = "User",
+				pattern = "MoltenDeinitPost",
+			})
+			assert.is_true(#autocmds > 0)
+			for _, au in ipairs(autocmds) do
+				assert.is_function(au.callback)
+				au.callback({ buf = target })
+			end
+			assert.is_nil(model._state[target])
+			assert.is_not_nil(model._state[current], "current buffer must not be cleared")
+			assert.equals(current, vim.api.nvim_get_current_buf())
+			vim.api.nvim_set_current_buf(bufnr)
+			vim.api.nvim_buf_delete(target, { force = true })
+			vim.api.nvim_buf_delete(current, { force = true })
+		end)
+
 		it("state is keyed by bufnr", function()
 			local other = make_buf({ "# %%", "x = 1" })
 			vim.api.nvim_set_current_buf(bufnr)

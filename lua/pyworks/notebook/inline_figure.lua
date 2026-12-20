@@ -221,18 +221,53 @@ local function molten_info_at(bufnr, line)
 	return { rows = rows, ids = ids, signature = table.concat(ids, ",") }
 end
 
+local function window_in_current_tab(win)
+	local ok, wins = pcall(vim.api.nvim_tabpage_list_wins, 0)
+	if not ok or type(wins) ~= "table" then
+		return true
+	end
+	for _, listed in ipairs(wins) do
+		if listed == win then
+			return true
+		end
+	end
+	return false
+end
+
+local function window_shows_buffer(win, bufnr)
+	if type(win) ~= "number" or win <= 0 then
+		return false
+	end
+	local ok_valid, valid = pcall(vim.api.nvim_win_is_valid, win)
+	if not ok_valid or not valid then
+		return false
+	end
+	if not window_in_current_tab(win) then
+		return false
+	end
+	local ok_buf, buf = pcall(vim.api.nvim_win_get_buf, win)
+	return ok_buf and buf == bufnr
+end
+
+local function notify_visibility_refresh()
+	local ok, visibility = pcall(require, "pyworks.image.visibility")
+	if ok and type(visibility) == "table" and type(visibility.refresh) == "function" then
+		pcall(visibility.refresh)
+	end
+end
+
 local function find_window(bufnr)
-	local current = vim.api.nvim_get_current_win()
-	if current and vim.api.nvim_win_is_valid(current) and vim.api.nvim_win_get_buf(current) == bufnr then
+	local ok_cur, current = pcall(vim.api.nvim_get_current_win)
+	if ok_cur and window_shows_buffer(current, bufnr) then
 		return current
 	end
-	local ok, info = pcall(vim.fn.getbufinfo, bufnr)
-	local entry = ok and type(info) == "table" and info[1] or nil
-	if entry and type(entry.windows) == "table" then
-		for _, win in ipairs(entry.windows) do
-			if vim.api.nvim_win_is_valid(win) then
-				return win
-			end
+	local ok_wins, wins = pcall(vim.api.nvim_tabpage_list_wins, 0)
+	if not ok_wins or type(wins) ~= "table" then
+		return nil
+	end
+	for _, candidate in ipairs(wins) do
+		if candidate ~= current and window_shows_buffer(candidate, bufnr) then
+			return candidate
 		end
 	end
 	return nil
@@ -409,14 +444,51 @@ local function hide_image(img, entry)
 	img.window = nil
 end
 
+local function clear_buffer_images(bufnr, entry)
+	if entry and type(entry.hidden) == "table" then
+		for id, img in pairs(entry.hidden) do
+			if type(img) == "table" and type(img.clear) == "function" then
+				pcall(img.clear, img)
+			end
+			entry.hidden[id] = nil
+		end
+	end
+	local image_mod = package.loaded["image"]
+	if type(image_mod) == "table" then
+		for _, item in ipairs(discover_images(image_mod, bufnr)) do
+			local img = item.img
+			if img.is_rendered == true and type(img.clear) == "function" then
+				pcall(img.clear, img)
+			end
+		end
+	end
+end
+
+local function clear_unusable_images(discovered, entry)
+	for _, item in ipairs(discovered) do
+		local img = item.img
+		if type(img) == "table" then
+			if type(img.clear) == "function" then
+				pcall(img.clear, img)
+			end
+			if type(img.id) == "string" then
+				entry.applied[img.id] = nil
+				entry.hidden[img.id] = nil
+			end
+		end
+	end
+end
+
 local function apply_image(img, bufnr, win, cell, sizing, offset, entry)
+	if not window_shows_buffer(win, bufnr) then
+		hide_image(img, entry)
+		return false, "window not visible"
+	end
 	if entry.hidden[img.id] then
 		entry.hidden[img.id] = nil
 		entry.applied[img.id] = nil
 	end
-	if win and vim.api.nvim_win_is_valid(win) then
-		img.window = win
-	end
+	img.window = win
 	img.with_virtual_padding = false
 	img.overlap = nil
 	if type(img.geometry) ~= "table" then
@@ -599,12 +671,22 @@ function M.render(bufnr, opts)
 	local entry = get_state(bufnr)
 	local image_mod = get_image_module(opts)
 
+	local win = opts.window
+	if win == nil then
+		win = find_window(bufnr)
+	elseif not window_shows_buffer(win, bufnr) then
+		win = nil
+	end
+	local displayed = win ~= nil
+
 	local discovered = discover_images(image_mod, bufnr)
 	local capable, capability_reason = validate_images(discovered)
 	if not capable then
 		clear_all_reservations(bufnr, entry)
+		clear_unusable_images(discovered, entry)
 		notify_fallback(capability_reason)
-		return { fallback = true, reason = capability_reason }
+		notify_visibility_refresh()
+		return { fallback = true, reason = capability_reason, displayed = displayed, hidden = not displayed }
 	end
 
 	-- Map discovered image objects to cells: existing figure records first,
@@ -701,17 +783,28 @@ function M.render(bufnr, opts)
 	local cap = resolve_capability(opts, image_mod, any_figures)
 	if cap.level == "none" then
 		clear_all_reservations(bufnr, entry)
-		return { capability = "none", reason = cap.reason }
+		for _, item in ipairs(discovered) do
+			hide_image(item.img, entry)
+		end
+		notify_visibility_refresh()
+		return {
+			capability = "none",
+			reason = cap.reason,
+			displayed = displayed,
+			hidden = not displayed,
+		}
 	end
 
-	local win = opts.window
-	if win == nil then
-		win = find_window(bufnr)
-	end
 	local text_width, window_height = window_metrics(win)
 	local term = get_term_cells(opts)
 	local keep = {}
-	local summary = { cells = {}, capability = cap.level, fallback = false }
+	local summary = {
+		cells = {},
+		capability = cap.level,
+		fallback = false,
+		displayed = displayed,
+		hidden = not displayed,
+	}
 
 	for _, record in pairs(records_by_index) do
 		local cell = live_cells[record.index]
@@ -771,6 +864,11 @@ function M.render(bufnr, opts)
 						item.placeholder_reason = sizing.reason
 						if item.placeholder then
 							hide_image(img, entry)
+						elseif not displayed then
+							-- Hidden buffer: park the image offscreen so image.nvim
+							-- cannot paint absolute coordinates over another buffer.
+							item.parked = true
+							hide_image(img, entry)
 						end
 					end
 					entries[i] = item
@@ -805,13 +903,17 @@ function M.render(bufnr, opts)
 				for i, block in ipairs(layout.blocks) do
 					local item = entries[i]
 					if not item.placeholder and item.img then
-						local ok, err =
-							apply_image(item.img, bufnr, win, cell, item.sizing, block.render_offset_top, entry)
-						if not ok then
-							item.placeholder = true
-							item.placeholder_reason = "render failed: " .. tostring(err)
+						if not displayed then
 							hide_image(item.img, entry)
-							degraded = true
+						else
+							local ok, err =
+								apply_image(item.img, bufnr, win, cell, item.sizing, block.render_offset_top, entry)
+							if not ok then
+								item.placeholder = true
+								item.placeholder_reason = "render failed: " .. tostring(err)
+								hide_image(item.img, entry)
+								degraded = true
+							end
 						end
 					end
 				end
@@ -819,37 +921,39 @@ function M.render(bufnr, opts)
 			end
 
 			local layout = build_layout(nil)
-			if apply_pass(layout) then
-				layout = build_layout(nil)
-				apply_pass(layout)
-			end
+			if displayed then
+				if apply_pass(layout) then
+					layout = build_layout(nil)
+					apply_pass(layout)
+				end
 
-			-- Reconcile reserved rows to the rendered height after first render.
-			local effective = {}
-			local any_diff = false
-			for i = 1, rendered_count do
-				local item = entries[i]
-				if not item.placeholder and item.img then
-					local rendered = item.img.rendered_geometry
-					if type(rendered) == "table" and type(rendered.height) == "number" and rendered.height > 0 then
-						local effective_height = math.max(1, math.floor(rendered.height))
-						effective[i] = effective_height
-						if effective_height ~= item.height then
-							any_diff = true
+				-- Reconcile reserved rows to the rendered height after first render.
+				local effective = {}
+				local any_diff = false
+				for i = 1, rendered_count do
+					local item = entries[i]
+					if not item.placeholder and item.img then
+						local rendered = item.img.rendered_geometry
+						if type(rendered) == "table" and type(rendered.height) == "number" and rendered.height > 0 then
+							local effective_height = math.max(1, math.floor(rendered.height))
+							effective[i] = effective_height
+							if effective_height ~= item.height then
+								any_diff = true
+							end
 						end
 					end
 				end
-			end
-			if any_diff then
-				local heights = {}
-				for i = 1, rendered_count do
-					local item = entries[i]
-					if not item.placeholder then
-						heights[i] = effective[i] or item.height
+				if any_diff then
+					local heights = {}
+					for i = 1, rendered_count do
+						local item = entries[i]
+						if not item.placeholder then
+							heights[i] = effective[i] or item.height
+						end
 					end
+					layout = build_layout(heights)
+					apply_pass(layout)
 				end
-				layout = build_layout(heights)
-				apply_pass(layout)
 			end
 
 			local filler_lines = build_filler_lines(entries, layout, config, total_figures)
@@ -873,6 +977,7 @@ function M.render(bufnr, opts)
 		end
 	end
 
+	notify_visibility_refresh()
 	return summary
 end
 
@@ -892,7 +997,9 @@ function M.clear(bufnr)
 			end
 		end
 	end
+	clear_buffer_images(bufnr, entry)
 	state[bufnr] = nil
+	notify_visibility_refresh()
 	return true
 end
 
@@ -921,8 +1028,9 @@ vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {
 vim.api.nvim_create_autocmd("User", {
 	group = cleanup_group,
 	pattern = "MoltenDeinitPost",
-	callback = function()
-		M.clear(vim.api.nvim_get_current_buf())
+	callback = function(ev)
+		local bufnr = ev and type(ev.buf) == "number" and ev.buf > 0 and ev.buf or vim.api.nvim_get_current_buf()
+		M.clear(bufnr)
 	end,
 	desc = "Pyworks: clear inline figure reservations on Molten deinit",
 })
