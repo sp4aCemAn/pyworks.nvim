@@ -1,8 +1,10 @@
 -- Tests for pyworks.image.visibility: pyworks-owned image visibility policy,
--- toolbox tmux env repair, and the tmux active-window fallback timer.
+-- toolbox tmux env repair, and the tmux active-window/pane poll.
 --
--- Stubs: `image` module (image objects with clear/render call counters) and
--- `pyworks.utils.async_system_call` (synchronous tmux command responder).
+-- Stubs: `image` module (image objects with clear/render call counters and a
+-- shared `state.images` table modelling image.nvim's non-shallow clear and
+-- re-render re-registration) and `pyworks.utils.async_system_call`
+-- (synchronous tmux command responder).
 
 describe("image visibility", function()
 	local visibility
@@ -38,28 +40,50 @@ describe("image visibility", function()
 			with_virtual_padding = true,
 			render_offset_top = 0,
 			overlap = false,
+			pending_transform_key = opts.pending_transform_key,
 			clear_calls = 0,
 			render_calls = 0,
 			cleared_shallow = nil,
+			render_noop = false,
+			render_error = false,
+			clear_fail_times = 0,
+			clear_noop = false,
 		}
 		function img:clear(shallow)
 			self.clear_calls = self.clear_calls + 1
+			if self.clear_fail_times > 0 then
+				self.clear_fail_times = self.clear_fail_times - 1
+				error("clear failed")
+			end
 			self.cleared_shallow = shallow
-			self.is_rendered = false
+			if not self.clear_noop then
+				self.is_rendered = false
+			end
+			if not shallow and image_stub.state.images[self.id] == self then
+				image_stub.state.images[self.id] = nil
+			end
 		end
 		function img:render()
 			self.render_calls = self.render_calls + 1
+			if self.render_error then
+				error("render failed")
+			end
+			if self.render_noop then
+				return
+			end
 			self.is_rendered = true
+			image_stub.state.images[self.id] = self
 		end
 		table.insert(images, img)
+		if opts.registered ~= false then
+			image_stub.state.images[img.id] = img
+		end
 		return img
 	end
 
 	local function clear_images()
 		images = {}
-		image_stub.get_images = function()
-			return images
-		end
+		image_stub.state.images = {}
 	end
 
 	local function setup_visibility(opts)
@@ -99,6 +123,9 @@ describe("image visibility", function()
 			pane_top = 0,
 			pane_active = "1",
 			active_window = "@1",
+			active_pane = "%1",
+			active_error = false,
+			pane_query_fail_times = 0,
 		}
 
 		utils_stub = {
@@ -125,18 +152,33 @@ describe("image visibility", function()
 					else
 						cb(true, tmux_state.allow_passthrough .. "\n", "", 0)
 					end
+				elseif joined:find("#{window_id}|#{pane_id}", 1, true) then
+					if tmux_state.active_error then
+						cb(false, "", "active query failed", 1)
+					else
+						local out = tmux_state.active_window
+						if tmux_state.active_pane ~= nil then
+							out = out .. "|" .. tmux_state.active_pane
+						end
+						cb(true, out .. "\n", "", 0)
+					end
 				elseif joined:match("#{pane_id}") then
-					local out = string.format(
-						"%s|%s|%s|%s|%d|%d|%s\n",
-						tmux_state.pane_id,
-						tmux_state.window_id,
-						tmux_state.window_name,
-						tmux_state.session_name,
-						tmux_state.pane_left,
-						tmux_state.pane_top,
-						tmux_state.pane_active
-					)
-					cb(true, out, "", 0)
+					if tmux_state.pane_query_fail_times > 0 then
+						tmux_state.pane_query_fail_times = tmux_state.pane_query_fail_times - 1
+						cb(false, "", "pane query failed", 1)
+					else
+						local out = string.format(
+							"%s|%s|%s|%s|%d|%d|%s\n",
+							tmux_state.pane_id,
+							tmux_state.window_id,
+							tmux_state.window_name,
+							tmux_state.session_name,
+							tmux_state.pane_left,
+							tmux_state.pane_top,
+							tmux_state.pane_active
+						)
+						cb(true, out, "", 0)
+					end
 				elseif joined:match("#{window_id}") then
 					cb(true, tmux_state.active_window .. "\n", "", 0)
 				else
@@ -150,7 +192,13 @@ describe("image visibility", function()
 		image_stub = {
 			state = { images = {}, options = {} },
 			get_images = function()
-				return images
+				local result = {}
+				for _, img in ipairs(images) do
+					if image_stub.state.images[img.id] == img then
+						result[#result + 1] = img
+					end
+				end
+				return result
 			end,
 			from_file = function()
 				return nil
@@ -280,7 +328,7 @@ describe("image visibility", function()
 			local img = make_image("img-1")
 			vim.api.nvim_exec_autocmds("FocusLost", {})
 			assert.equals(1, img.clear_calls)
-			assert.is_true(img.cleared_shallow)
+			assert.is_false(img.cleared_shallow, "hidden images must be cleared non-shallow")
 			assert.is_false(img.is_rendered)
 			assert.equals(1, visibility._hidden_count())
 
@@ -325,10 +373,87 @@ describe("image visibility", function()
 			assert.equals(0, img.render_calls)
 			assert.equals(1, visibility._hidden_count())
 		end)
+
+		it("keeps figures visible in another split when BufLeave fires for the leaving window", function()
+			setup_visibility()
+			local old_ei = vim.o.eventignore
+			vim.o.eventignore = "all"
+			vim.cmd("noautocmd split")
+			local other_win = vim.api.nvim_get_current_win()
+			vim.api.nvim_set_current_win(winid)
+			vim.o.eventignore = old_ei
+			local leaving_img = make_image("img-leaving", { window = winid })
+			local other_img = make_image("img-other", { window = other_win })
+
+			vim.api.nvim_exec_autocmds("BufLeave", { buffer = bufnr })
+			assert.equals(1, leaving_img.clear_calls)
+			assert.is_false(leaving_img.is_rendered)
+			assert.equals(0, other_img.clear_calls)
+			assert.is_true(other_img.is_rendered)
+			assert.equals(1, visibility._hidden_count())
+
+			vim.o.eventignore = "all"
+			pcall(vim.api.nvim_win_close, other_win, true)
+			vim.o.eventignore = old_ei
+		end)
+
+		it("hides on WinLeave and restores on WinEnter", function()
+			setup_visibility()
+			local img = make_image("img-1", { window = winid })
+			visibility.refresh()
+			vim.api.nvim_exec_autocmds("WinLeave", {})
+			assert.equals(1, img.clear_calls)
+			assert.is_false(img.is_rendered)
+			assert.equals(1, visibility._hidden_count())
+
+			vim.api.nvim_exec_autocmds("WinEnter", {})
+			assert.equals(1, img.render_calls)
+			assert.is_true(img.is_rendered)
+			assert.equals(0, visibility._hidden_count())
+		end)
+
+		it("hides on TabLeave and restores on TabEnter for the current tab", function()
+			setup_visibility()
+			local img = make_image("img-1")
+			visibility.refresh()
+			vim.api.nvim_exec_autocmds("TabLeave", {})
+			assert.equals(1, img.clear_calls)
+			assert.is_false(img.is_rendered)
+			assert.equals(1, visibility._hidden_count())
+
+			vim.api.nvim_exec_autocmds("TabEnter", {})
+			assert.equals(1, img.render_calls)
+			assert.is_true(img.is_rendered)
+			assert.equals(0, visibility._hidden_count())
+		end)
+
+		it("covers BufHidden and BufWinEnter visibility", function()
+			setup_visibility()
+			local img = make_image("img-1")
+			local other_buf = vim.api.nvim_create_buf(false, true)
+			local old_ei = vim.o.eventignore
+			vim.o.eventignore = "all"
+			vim.api.nvim_win_set_buf(winid, other_buf)
+			vim.o.eventignore = old_ei
+
+			vim.api.nvim_exec_autocmds("BufHidden", { buffer = bufnr })
+			assert.equals(1, img.clear_calls)
+			assert.is_false(img.is_rendered)
+			assert.equals(1, visibility._hidden_count())
+
+			vim.o.eventignore = "all"
+			vim.api.nvim_win_set_buf(winid, bufnr)
+			vim.o.eventignore = old_ei
+			vim.api.nvim_exec_autocmds("BufWinEnter", { buffer = bufnr })
+			assert.equals(1, img.render_calls)
+			assert.is_true(img.is_rendered)
+			assert.equals(0, visibility._hidden_count())
+			pcall(vim.api.nvim_buf_delete, other_buf, { force = true })
+		end)
 	end)
 
-	describe("tmux fallback active-window check", function()
-		it("starts only while figures are rendered under tmux", function()
+	describe("tmux fallback active-window/pane poll", function()
+		it("starts while figures exist (including pending) and stops when they are gone", function()
 			setup_visibility()
 			assert.is_false(visibility._is_fallback_running(), "idle startup has no timer")
 
@@ -340,6 +465,40 @@ describe("image visibility", function()
 			clear_images()
 			visibility.refresh()
 			assert.is_false(visibility._is_fallback_running(), "no figures -> timer stops")
+		end)
+
+		it("arms the timer for a pending image created by the from_file hook", function()
+			image_stub.from_file = function()
+				return make_image("img-pending", { is_rendered = false })
+			end
+			setup_visibility()
+			local pending = image_stub.from_file("plot.png", {})
+			assert.is_table(pending)
+			vim.wait(200, function()
+				return visibility._is_fallback_running()
+			end, 10)
+			assert.is_true(visibility._is_fallback_running(), "pending image must arm the timer")
+			assert.is_false(pending.is_rendered)
+			visibility.refresh()
+			assert.is_true(visibility._is_fallback_running(), "pending image keeps the poll alive")
+
+			clear_images()
+			visibility.refresh()
+			assert.is_false(visibility._is_fallback_running(), "no images/pending/hidden -> timer stops")
+		end)
+
+		it("keeps the timer alive while hidden entries remain after clear", function()
+			setup_visibility()
+			local img = make_image("img-1")
+			tmux_state.active_window = "@2"
+			visibility._fallback_tick()
+			assert.equals(1, img.clear_calls)
+			assert.equals(1, visibility._hidden_count())
+			assert.is_true(visibility._is_fallback_running(), "hidden entry must keep poll alive")
+			-- Non-shallow clear removed the object from get_images().
+			assert.equals(0, #image_stub.get_images())
+			visibility.refresh()
+			assert.is_true(visibility._is_fallback_running())
 		end)
 
 		it("clears figures when the active window differs and re-renders when it matches", function()
@@ -365,12 +524,129 @@ describe("image visibility", function()
 			assert.is_true(visibility.get_tmux_info().window_matches)
 		end)
 
-		it("does not run a timer when tmux focus-events is on", function()
+		it("hides when the same window has a different active pane and restores on our pane", function()
+			setup_visibility()
+			local img = make_image("img-1")
+			visibility.refresh()
+
+			tmux_state.active_window = "@1"
+			tmux_state.active_pane = "%2"
+			visibility._fallback_tick()
+			assert.equals(1, img.clear_calls, "pane switch must hide the figure")
+			assert.is_false(img.is_rendered)
+			assert.equals(1, visibility._hidden_count())
+			local info = visibility.get_tmux_info()
+			assert.is_true(info.window_matches)
+			assert.is_false(info.pane_matches)
+			assert.equals("%2", info.active_pane_id)
+
+			tmux_state.active_pane = "%1"
+			visibility._fallback_tick()
+			assert.equals(1, img.render_calls)
+			assert.is_true(img.is_rendered)
+			assert.equals(0, visibility._hidden_count())
+			info = visibility.get_tmux_info()
+			assert.is_true(info.window_matches)
+			assert.is_true(info.pane_matches)
+		end)
+
+		it("retries startup target capture when window capture initially failed", function()
+			tmux_state.pane_query_fail_times = 2
+			setup_visibility()
+			assert.is_nil(visibility.get_tmux_info().window_id)
+			local img = make_image("img-1")
+			visibility.refresh()
+			assert.is_true(visibility._is_fallback_running())
+
+			tmux_state.active_window = "@2"
+			visibility._fallback_tick()
+			local info = visibility.get_tmux_info()
+			assert.equals("@1", info.window_id, "tick must re-probe a failed startup capture")
+			assert.equals("%1", info.pane_id)
+			assert.equals("@2", info.active_window_id)
+			assert.is_false(info.window_matches)
+			assert.equals(1, img.clear_calls)
+			assert.equals(1, visibility._hidden_count())
+
+			tmux_state.active_window = "@1"
+			visibility._fallback_tick()
+			assert.is_true(img.is_rendered)
+			assert.equals(0, visibility._hidden_count())
+		end)
+
+		it("hides and cancels pending images on tmux mismatch; late render cannot resurrect", function()
+			setup_visibility()
+			local img = make_image("img-pending", {
+				is_rendered = false,
+				pending_transform_key = "transform-key",
+			})
+			visibility.refresh()
+			assert.is_true(visibility._is_fallback_running())
+
+			tmux_state.active_window = "@2"
+			visibility._fallback_tick()
+			assert.equals(1, img.clear_calls)
+			assert.is_nil(img.pending_transform_key, "clear must cancel the pending transform")
+			assert.equals(1, visibility._hidden_count())
+
+			-- Simulate image.nvim's late transform completion callback: it only
+			-- renders while its pending key still matches.
+			if img.pending_transform_key == "transform-key" then
+				img:render()
+			end
+			assert.equals(0, img.render_calls, "cancelled transform must not render")
+
+			-- Even a stray external render while hidden is cleared again.
+			img:render()
+			assert.is_true(img.is_rendered)
+			visibility._fallback_tick()
+			assert.is_false(img.is_rendered)
+			assert.is_true(img.clear_calls >= 2)
+			assert.equals(1, visibility._hidden_count())
+			assert.is_true(visibility._is_fallback_running())
+
+			tmux_state.active_window = "@1"
+			visibility._fallback_tick()
+			assert.is_true(img.is_rendered)
+			assert.equals(0, visibility._hidden_count())
+		end)
+
+		it("keeps a slower safety poll when tmux focus-events is on", function()
 			tmux_state.focus_events = "on"
 			setup_visibility()
-			make_image("img-1")
+			local img = make_image("img-1")
 			visibility.refresh()
-			assert.is_false(visibility._is_fallback_running())
+			assert.is_true(visibility._is_fallback_running())
+			local info = visibility.get_tmux_info()
+			assert.equals("on", info.focus_events)
+			assert.is_true(info.effective_poll_interval_ms >= 2000)
+			assert.is_true(info.effective_poll_interval_ms > info.poll_interval_ms)
+
+			tmux_state.active_window = "@2"
+			visibility._fallback_tick()
+			assert.equals(1, img.clear_calls)
+			assert.is_false(visibility.get_tmux_info().window_matches)
+		end)
+
+		it("clears a missed-FocusGained blur latch when the poll confirms we are back", function()
+			tmux_state.focus_events = "on"
+			setup_visibility()
+			local img = make_image("img-1")
+			vim.api.nvim_exec_autocmds("FocusLost", {})
+			assert.is_false(img.is_rendered)
+			assert.equals(1, visibility._hidden_count())
+
+			tmux_state.active_window = "@2"
+			visibility._fallback_tick()
+			assert.is_false(visibility.get_tmux_info().window_matches)
+			assert.equals(1, visibility._hidden_count())
+
+			-- Return without FocusGained: authoritative poll clears the latch.
+			tmux_state.active_window = "@1"
+			visibility._fallback_tick()
+			assert.is_true(img.is_rendered)
+			assert.equals(0, visibility._hidden_count())
+			assert.is_true(visibility.get_tmux_info().window_matches)
 		end)
 
 		it("runs the fallback when focus-events is unknown", function()
@@ -407,6 +683,104 @@ describe("image visibility", function()
 				return visibility._is_fallback_running()
 			end, 10)
 			assert.is_true(visibility._is_fallback_running())
+		end)
+	end)
+
+	describe("clear/restore robustness", function()
+		it("retains hidden state and timer when clear fails, then retries", function()
+			setup_visibility()
+			local img = make_image("img-1")
+			img.clear_fail_times = 4
+			vim.api.nvim_exec_autocmds("FocusLost", {})
+			-- Hide attempt (2 pcall paths) + FocusLost poll retry (2 paths).
+			assert.equals(4, img.clear_calls)
+			assert.is_true(img.is_rendered)
+			assert.equals(1, visibility._hidden_count())
+			assert.is_true(visibility._is_fallback_running())
+
+			visibility._fallback_tick()
+			assert.equals(5, img.clear_calls, "hidden retry must clear once backend recovers")
+			assert.is_false(img.is_rendered)
+			assert.equals(1, visibility._hidden_count(), "still hidden while blurred")
+			assert.is_true(visibility._is_fallback_running())
+
+			vim.api.nvim_exec_autocmds("FocusGained", {})
+			assert.is_true(img.is_rendered)
+			assert.equals(0, visibility._hidden_count())
+		end)
+
+		it("keeps hidden state when restore render fails or does not draw", function()
+			setup_visibility()
+			local img = make_image("img-1")
+			vim.api.nvim_exec_autocmds("FocusLost", {})
+			assert.equals(1, visibility._hidden_count())
+
+			img.render_noop = true
+			vim.api.nvim_exec_autocmds("FocusGained", {})
+			assert.equals(1, img.render_calls)
+			assert.is_false(img.is_rendered)
+			assert.equals(1, visibility._hidden_count())
+			assert.is_true(visibility._is_fallback_running())
+
+			visibility._fallback_tick()
+			assert.equals(2, img.render_calls)
+			assert.equals(1, visibility._hidden_count())
+
+			img.render_noop = false
+			img.render_error = true
+			visibility._fallback_tick()
+			assert.equals(3, img.render_calls)
+			assert.equals(1, visibility._hidden_count())
+
+			img.render_error = false
+			visibility._fallback_tick()
+			assert.is_true(img.is_rendered)
+			assert.equals(0, visibility._hidden_count())
+		end)
+
+		it("retains hidden cleanup state when BufDelete clear fails and retries", function()
+			setup_visibility()
+			local img = make_image("img-1")
+			img.clear_fail_times = 2
+			visibility.refresh()
+			assert.is_true(visibility._is_fallback_running())
+
+			vim.api.nvim_exec_autocmds("BufDelete", { buffer = bufnr })
+			assert.equals(2, img.clear_calls)
+			assert.is_true(img.is_rendered)
+			assert.equals(1, visibility._hidden_count())
+			assert.is_true(visibility._is_fallback_running())
+
+			visibility._fallback_tick()
+			assert.equals(3, img.clear_calls)
+			assert.is_false(img.is_rendered)
+			assert.equals(0, visibility._hidden_count())
+			assert.is_false(visibility._is_fallback_running())
+		end)
+
+		it("clears hidden images non-shallow so overlap/redraw cannot resurrect them", function()
+			setup_visibility()
+			local img = make_image("img-1")
+			assert.equals(img, image_stub.state.images["img-1"])
+			vim.api.nvim_exec_autocmds("FocusLost", {})
+			assert.is_false(img.cleared_shallow)
+			assert.is_nil(image_stub.state.images["img-1"], "non-shallow clear must remove image state")
+
+			-- Simulate image.nvim's window_overlap_clear_enabled redraw loop.
+			image_stub.state.options.window_overlap_clear_enabled = true
+			for _, current in ipairs(image_stub.get_images()) do
+				if not current.is_rendered then
+					current:render()
+				end
+			end
+			assert.equals(0, img.render_calls)
+			assert.equals(1, visibility._hidden_count())
+
+			vim.api.nvim_exec_autocmds("FocusGained", {})
+			assert.equals(1, img.render_calls)
+			assert.is_true(img.is_rendered)
+			assert.equals(img, image_stub.state.images["img-1"], "restore must re-register image state")
+			assert.equals(0, visibility._hidden_count())
 		end)
 	end)
 
@@ -480,6 +854,31 @@ describe("image visibility", function()
 			local ok = pcall(vim.api.nvim_get_autocmds, { group = "PyworksImageVisibility" })
 			assert.is_false(ok, "teardown must delete the PyworksImageVisibility augroup")
 			assert.equals(0, visibility._hidden_count())
+			local info = visibility.get_tmux_info()
+			assert.is_nil(info.window_id)
+			assert.is_nil(info.active_pane_id)
+			assert.is_nil(info.pane_matches)
+			assert.is_false(info.capture_ready)
+		end)
+
+		it("ignores stale async poll callbacks after teardown", function()
+			setup_visibility()
+			local img = make_image("img-1")
+			visibility.refresh()
+			local stale_cb
+			utils_stub.async_system_call = function(cmd, cb)
+				table.insert(commands, cmd)
+				stale_cb = cb
+				return nil
+			end
+			visibility._fallback_tick()
+			assert.is_function(stale_cb)
+
+			visibility.teardown()
+			stale_cb(true, "@2|%1\n", "", 0)
+			assert.is_true(img.is_rendered, "stale callback must not mutate/hide images")
+			assert.equals(0, visibility._hidden_count())
+			assert.is_false(visibility._is_fallback_running())
 		end)
 	end)
 end)

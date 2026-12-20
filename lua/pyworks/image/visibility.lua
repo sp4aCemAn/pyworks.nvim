@@ -1,27 +1,36 @@
 -- Image visibility policy independent of who called image.setup().
 --
 -- Pyworks owns hiding/showing figure images across editor focus, tmux window
--- switches, suspend/resume and buffer leave/return. The policy operates on
--- image.nvim's public image objects (`get_images`, `image:clear(true)`,
--- `image:render()`), so it works even when the user owns image.nvim's setup
--- via their own lazy.nvim spec.
+-- and pane switches, suspend/resume, window/tab switches and buffer
+-- leave/return. The policy operates on image.nvim's public image objects
+-- (`get_images`, `image:clear(false)`, `image:render()`), so it works even when
+-- the user owns image.nvim's setup via their own lazy.nvim spec.
+--
+-- Hidden images are cleared non-shallow: image.nvim keeps shallow-cleared
+-- objects in its shared state table, where its overlap/redraw scheduler can
+-- re-render them behind our back. We hold our own object reference in
+-- `state.hidden` so we can restore later; `Image:render()` re-registers the
+-- object with image.nvim's state table.
 --
 -- tmux:
 --   * Startup capture of our pane/window (async; no UI-thread probes).
 --   * Toolbox repair: containers strip TMUX while TERM=tmux*, so derive the
 --     socket-shaped TMUX marker image.nvim's tmux CLI calls expect and resolve
 --     TMUX_PANE so image.nvim's pane-origin lookup targets this pane.
---   * When tmux `focus-events` is off (or cannot be determined), FocusLost /
---     FocusGained never arrive on a window switch, so a 500 ms fallback check
---     compares the active tmux window with the startup window. The timer only
---     runs while figures are rendered/held hidden under tmux — never when idle
---     or outside tmux.
+--   * A poll compares the client-active tmux window AND pane with our startup
+--     window/pane. It runs at `tmux_poll_ms` while active figures (including
+--     pending async-transform objects and held-hidden images) exist, and at a
+--     slower safety interval when tmux `focus-events` is on so a missed focus
+--     event cannot strand figures visible/hidden. It never runs when idle or
+--     outside tmux.
 
 local utils = require("pyworks.utils")
 
 local M = {}
 
 local DEFAULT_POLL_MS = 500
+local SAFETY_POLL_MULTIPLIER = 4
+local SAFETY_POLL_MIN_MS = 2000
 local TMUX_QUERY_TIMEOUT_MS = 1000
 local AUGROUP_NAME = "PyworksImageVisibility"
 
@@ -44,7 +53,9 @@ local state = {
 	pane_top = nil,
 	pane_active = nil,
 	active_window_id = nil,
+	active_pane_id = nil,
 	window_matches = nil,
+	pane_matches = nil,
 	repaired_tmux_marker = false,
 	repaired_marker = nil,
 	repaired_tmux_pane = false,
@@ -52,7 +63,11 @@ local state = {
 	suspended = false,
 	timer = nil,
 	timer_running = false,
+	timer_interval_ms = nil,
 	poll_in_flight = false,
+	poll_token = 0,
+	capture_token = 0,
+	generation = 0,
 	hidden = {},
 	image_hook_installed = false,
 	image_module = nil,
@@ -93,7 +108,13 @@ local function current_images()
 	if type(image.get_images) == "function" then
 		local ok, result = pcall(image.get_images)
 		if ok and type(result) == "table" then
-			return result
+			-- Copy: callers/hide paths may clear images, which can mutate
+			-- image.nvim's shared state while we iterate.
+			local copy = {}
+			for i, img in ipairs(result) do
+				copy[i] = img
+			end
+			return copy
 		end
 	end
 	if type(image.state) == "table" and type(image.state.images) == "table" then
@@ -127,19 +148,100 @@ local function current_images_by_key()
 	return map
 end
 
+local function current_tab_windows()
+	local ok, wins = pcall(vim.api.nvim_tabpage_list_wins, 0)
+	if ok and type(wins) == "table" then
+		return wins
+	end
+	return {}
+end
+
+local function window_shows_buffer(winid, buf)
+	if type(winid) ~= "number" then
+		return false
+	end
+	local ok, valid = pcall(vim.api.nvim_win_is_valid, winid)
+	if not ok or not valid then
+		return false
+	end
+	if type(buf) ~= "number" then
+		return true
+	end
+	local buf_ok, win_buf = pcall(vim.api.nvim_win_get_buf, winid)
+	return buf_ok and win_buf == buf
+end
+
+-- True when an image's owner window (or buffer, for window-less images) is
+-- visible in the current tab. Keeps tab switches / split closes from
+-- restoring images that are not actually on screen.
+local function image_in_current_tab(img)
+	if type(img) ~= "table" then
+		return false
+	end
+	local buf = img.buffer
+	if type(buf) == "number" then
+		local ok, valid = pcall(vim.api.nvim_buf_is_valid, buf)
+		if not ok or not valid then
+			return false
+		end
+	end
+	local wins = current_tab_windows()
+	if type(img.window) == "number" then
+		for _, win in ipairs(wins) do
+			if win == img.window then
+				return window_shows_buffer(win, buf)
+			end
+		end
+		return false
+	end
+	if type(buf) == "number" then
+		for _, win in ipairs(wins) do
+			if window_shows_buffer(win, buf) then
+				return true
+			end
+		end
+		return false
+	end
+	return true
+end
+
+local function buffer_visible_elsewhere(buf, leaving_win)
+	if type(buf) ~= "number" then
+		return false
+	end
+	for _, win in ipairs(current_tab_windows()) do
+		if win ~= leaving_win and window_shows_buffer(win, buf) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Clear an image. Always non-shallow so image.nvim removes the object from
+-- its shared state table (otherwise window_overlap_clear_enabled re-renders
+-- `not is_rendered` images on redraw). Returns true only when the clear
+-- actually succeeded (no error AND is_rendered is no longer true).
 local function clear_image(img)
+	if type(img) ~= "table" then
+		return false
+	end
 	local ok = pcall(function()
-		img:clear(true)
+		img:clear(false)
 	end)
 	if not ok then
 		ok = pcall(function()
 			img:clear()
 		end)
 	end
-	if ok and img.is_rendered == true then
-		img.is_rendered = false
+	-- Cancel any pending async transform defensively: image.nvim's transform
+	-- completion callback renders only while pending_transform_key matches.
+	if img.pending_transform_key ~= nil then
+		img.pending_transform_key = nil
 	end
-	return ok
+	if not ok then
+		return false
+	end
+	return img.is_rendered ~= true
 end
 
 local function render_image(img)
@@ -160,42 +262,33 @@ local function stop_fallback_timer()
 		state.timer = nil
 	end
 	state.timer_running = false
+	state.timer_interval_ms = nil
 end
 
--- Reconcile our hidden set against image.nvim's live image objects. Images
--- removed by image.nvim/Molten are dropped so the fallback timer can stop.
-local function reconcile_hidden()
-	local images = current_images_by_key()
-	for key in pairs(state.hidden) do
-		if not images[key] then
-			state.hidden[key] = nil
-		end
+local function desired_poll_interval()
+	local base = tonumber(state.poll_interval_ms) or 0
+	if base <= 0 then
+		return 0
 	end
-	return images
+	if state.focus_events == "on" then
+		-- Focus events are the primary signal, but keep a slow safety poll so
+		-- missed FocusLost/FocusGained cannot strand figures visible/hidden.
+		return math.max(base * SAFETY_POLL_MULTIPLIER, SAFETY_POLL_MIN_MS)
+	end
+	return math.max(1, base)
 end
 
-local function has_active_figures(images)
-	if next(state.hidden) ~= nil then
-		return true
-	end
-	for _, img in pairs(images) do
-		if img.is_rendered == true then
-			return true
-		end
-	end
-	return false
-end
-
-local start_fallback_timer
-start_fallback_timer = function()
-	if state.timer_running and state.timer then
+local function start_fallback_timer(interval)
+	if state.timer_running and state.timer and state.timer_interval_ms == interval then
 		return
+	end
+	if state.timer then
+		stop_fallback_timer()
 	end
 	local ok, timer = pcall(vim.uv.new_timer)
 	if not ok or not timer then
 		return
 	end
-	local interval = math.max(1, tonumber(state.poll_interval_ms) or DEFAULT_POLL_MS)
 	local function on_timer()
 		if not state.timer_running or state.timer ~= timer then
 			return
@@ -213,34 +306,141 @@ start_fallback_timer = function()
 	end
 	state.timer = timer
 	state.timer_running = true
+	state.timer_interval_ms = interval
+end
+
+-- Reconcile our hidden set against image.nvim's live image objects. We keep
+-- hidden entries even when their key vanished from get_images() because our
+-- own non-shallow clear removes them from image.nvim's state; we hold the
+-- object reference so restore can re-register it via render().
+local function reconcile_hidden()
+	local images = current_images_by_key()
+	for key, entry in pairs(state.hidden) do
+		if type(entry) ~= "table" or type(entry.image) ~= "table" then
+			state.hidden[key] = nil
+		else
+			local live = images[key]
+			if live and live ~= entry.image then
+				entry.image = live
+				entry.needs_clear = true
+				entry.restoring = false
+			end
+		end
+	end
+	return images
+end
+
+-- Keep the poll alive while ANY image object exists (including pending
+-- is_rendered=false transforms) or while we are holding hidden images so a
+-- late render or window return can be caught.
+local function has_active_figures(images)
+	if next(state.hidden) ~= nil then
+		return true
+	end
+	for _, img in pairs(images) do
+		if type(img) == "table" then
+			return true
+		end
+	end
+	return false
+end
+
+local function sorted_hidden_keys()
+	local keys = {}
+	for key in pairs(state.hidden) do
+		keys[#keys + 1] = key
+	end
+	table.sort(keys)
+	return keys
 end
 
 local function sync_fallback_timer()
 	local images = reconcile_hidden()
+	local interval = desired_poll_interval()
 	local should_run = state.configured
 		and state.is_tmux == true
-		and state.focus_events ~= "on"
-		and (tonumber(state.poll_interval_ms) or 0) > 0
+		and interval > 0
 		and not state.suspended
 		and has_active_figures(images)
 	if should_run then
-		start_fallback_timer()
+		start_fallback_timer(interval)
 	else
 		stop_fallback_timer()
 	end
 end
 
+-- Retry clears for hidden entries (failed clear, cleanup tombstone, or an
+-- external re-render that resurrected a hidden image). Cleanup tombstones are
+-- dropped once the clear finally succeeds.
+local function retry_hidden_clears()
+	for _, key in ipairs(sorted_hidden_keys()) do
+		local entry = state.hidden[key]
+		local img = type(entry) == "table" and entry.image or nil
+		if type(img) == "table" then
+			local should_clear = entry.needs_clear or ((not entry.restoring) and img.is_rendered == true)
+			if should_clear then
+				if clear_image(img) then
+					entry.needs_clear = false
+					if entry.cleanup then
+						state.hidden[key] = nil
+					end
+				end
+			end
+		end
+	end
+end
+
+local function hide_image(img, reason)
+	local key = image_key(img)
+	if not key then
+		return false
+	end
+	local entry = state.hidden[key]
+	if type(entry) ~= "table" then
+		entry = { image = img }
+		state.hidden[key] = entry
+	end
+	entry.image = img
+	if reason ~= nil then
+		entry.reason = reason
+	end
+	entry.restoring = false
+	local cleared = clear_image(img)
+	entry.needs_clear = not cleared
+	if cleared and entry.cleanup then
+		state.hidden[key] = nil
+	end
+	return cleared
+end
+
 local function hide_images(filter, reason)
+	local seen = {}
 	local images = current_images()
 	for _, img in ipairs(images) do
-		local key = image_key(img)
-		if key and (filter == nil or filter(img)) then
-			local rendered = img.is_rendered == true
-			if rendered then
-				clear_image(img)
+		if type(img) == "table" and (filter == nil or filter(img)) then
+			local key = image_key(img)
+			if key then
+				seen[key] = true
+				hide_image(img, reason)
 			end
-			if rendered or state.hidden[key] ~= nil then
-				state.hidden[key] = { image = img, reason = reason }
+		end
+	end
+	-- Retry clears for matching hidden entries not currently exposed by
+	-- get_images() (non-shallow clear removed them, or a prior clear failed).
+	for _, key in ipairs(sorted_hidden_keys()) do
+		if not seen[key] then
+			local entry = state.hidden[key]
+			local img = entry and entry.image
+			if type(img) == "table" and (filter == nil or filter(img)) then
+				if entry.needs_clear or ((not entry.restoring) and img.is_rendered == true) then
+					if clear_image(img) then
+						entry.needs_clear = false
+						entry.restoring = false
+						if entry.cleanup then
+							state.hidden[key] = nil
+						end
+					end
+				end
 			end
 		end
 	end
@@ -250,36 +450,120 @@ local function restore_images(filter)
 	if state.blurred or state.suspended then
 		return
 	end
-	if state.window_matches == false then
+	if state.window_matches == false or state.pane_matches == false then
 		return
 	end
-	local images = reconcile_hidden()
-	local keys = {}
-	for key in pairs(state.hidden) do
-		keys[#keys + 1] = key
-	end
-	table.sort(keys)
-	for _, key in ipairs(keys) do
+	for _, key in ipairs(sorted_hidden_keys()) do
 		local entry = state.hidden[key]
-		local img = entry and entry.image or images[key]
-		if img and (filter == nil or filter(img)) then
-			local window_ok = true
-			if type(img.window) == "number" then
-				local ok, valid = pcall(vim.api.nvim_win_is_valid, img.window)
-				if not ok or not valid then
-					window_ok = false
-				elseif img.buffer ~= nil then
-					local showed, win_buf = pcall(vim.api.nvim_win_get_buf, img.window)
-					if showed and win_buf ~= img.buffer then
-						window_ok = false
+		local img = entry and entry.image
+		if type(img) == "table" and entry.cleanup ~= true and (filter == nil or filter(img)) then
+			if image_in_current_tab(img) then
+				if entry.needs_clear then
+					if clear_image(img) then
+						entry.needs_clear = false
+					end
+				end
+				if not entry.needs_clear then
+					local restored = false
+					if img.is_rendered == true then
+						-- Already drawn (e.g. async transform completion while we
+						-- waited on it): only now is it safe to drop hidden.
+						restored = true
+					elseif not (entry.restoring and img.pending_transform_key ~= nil) then
+						-- Not waiting on an in-flight async transform queued by an
+						-- earlier restore (its completion callback will render).
+						local ok = render_image(img)
+						if ok and img.is_rendered == true then
+							restored = true
+						elseif ok and img.pending_transform_key ~= nil then
+							entry.restoring = true
+						else
+							entry.restoring = false
+						end
+					end
+					if restored then
+						state.hidden[key] = nil
 					end
 				end
 			end
-			if not window_ok or render_image(img) then
+		end
+	end
+end
+
+-- Permanent cleanup (buffer/window gone, Molten deinit): clear matching
+-- images and drop hidden entries only once their clear actually succeeded.
+-- Failed clears become cleanup tombstones retained for retry with the timer
+-- still alive.
+local function cleanup_for_filter(filter, reason)
+	local handled = {}
+	for _, key in ipairs(sorted_hidden_keys()) do
+		local entry = state.hidden[key]
+		local img = entry and entry.image
+		if type(img) == "table" and filter(img) then
+			handled[key] = true
+			entry.cleanup = true
+			entry.restoring = false
+			if entry.needs_clear or img.is_rendered == true then
+				if clear_image(img) then
+					entry.needs_clear = false
+					state.hidden[key] = nil
+				else
+					entry.needs_clear = true
+				end
+			else
 				state.hidden[key] = nil
 			end
 		end
 	end
+	for _, img in ipairs(current_images()) do
+		if type(img) == "table" and filter(img) then
+			local key = image_key(img)
+			if key then
+				if not handled[key] then
+					handled[key] = true
+					local cleared = clear_image(img)
+					if cleared then
+						state.hidden[key] = nil
+					else
+						local entry = state.hidden[key]
+						if type(entry) ~= "table" then
+							entry = { image = img }
+							state.hidden[key] = entry
+						end
+						entry.image = img
+						entry.reason = reason
+						entry.needs_clear = true
+						entry.restoring = false
+						entry.cleanup = true
+					end
+				end
+			else
+				clear_image(img)
+			end
+		end
+	end
+	sync_fallback_timer()
+end
+
+local function handle_buffer_leave(ev, reason)
+	local buf = ev.buf
+	if type(buf) ~= "number" then
+		return
+	end
+	local leaving_win = vim.api.nvim_get_current_win()
+	hide_images(function(img)
+		if img.buffer ~= buf then
+			return false
+		end
+		if type(img.window) == "number" then
+			if img.window == leaving_win then
+				return true
+			end
+			return not window_shows_buffer(img.window, buf)
+		end
+		return not buffer_visible_elsewhere(buf, leaving_win)
+	end, reason)
+	sync_fallback_timer()
 end
 
 -- Repair a container-stripped tmux environment. When TERM is tmux* and TMUX
@@ -350,7 +634,10 @@ local function parse_display_message(output)
 	}
 end
 
-local function finish_capture()
+local function finish_capture(guard)
+	if guard and not guard() then
+		return
+	end
 	state.pending = false
 	state.pane_resolution_pending = false
 	state.capture_ready = true
@@ -362,8 +649,11 @@ local function finish_capture()
 	end
 end
 
-local function probe_allow_passthrough(next_fn)
+local function probe_allow_passthrough(next_fn, guard)
 	run_tmux({ "show", "-Apv", "allow-passthrough" }, function(ok, stdout)
+		if guard and not guard() then
+			return
+		end
 		if ok then
 			local value = trim(stdout)
 			state.allow_passthrough = value ~= "" and value or "unknown"
@@ -374,8 +664,11 @@ local function probe_allow_passthrough(next_fn)
 	end)
 end
 
-local function probe_focus_events(next_fn)
+local function probe_focus_events(next_fn, guard)
 	run_tmux({ "show", "-gv", "focus-events" }, function(ok, stdout)
+		if guard and not guard() then
+			return
+		end
 		if ok then
 			local value = trim(stdout)
 			if value == "on" or value == "off" then
@@ -390,9 +683,15 @@ local function probe_focus_events(next_fn)
 	end)
 end
 
-local function probe_pane_window(next_fn)
+local function probe_pane_window(next_fn, guard)
 	local pane = vim.env.TMUX_PANE
-	local function query(target)
+	local function allowed()
+		return guard == nil or guard()
+	end
+	local function query(target, allow_untargeted)
+		if not allowed() then
+			return
+		end
 		local args = { "display-message", "-p" }
 		if type(target) == "string" and target ~= "" then
 			args[#args + 1] = "-t"
@@ -401,14 +700,18 @@ local function probe_pane_window(next_fn)
 		args[#args + 1] =
 			"#{pane_id}|#{window_id}|#{window_name}|#{session_name}|#{pane_left}|#{pane_top}|#{pane_active}"
 		run_tmux(args, function(ok, stdout)
+			if not allowed() then
+				return
+			end
 			if ok then
 				local parsed = parse_display_message(stdout)
-				if type(parsed.pane_id) == "string" and parsed.pane_id ~= "" then
-					if (pane == nil or pane == "") and parsed.pane_id:match("^%%%d+$") then
-						vim.env.TMUX_PANE = parsed.pane_id
+				local parsed_pane = type(parsed.pane_id) == "string" and parsed.pane_id or ""
+				if parsed_pane ~= "" then
+					if (pane == nil or pane == "") and parsed_pane:match("^%%%d+$") then
+						vim.env.TMUX_PANE = parsed_pane
 						state.repaired_tmux_pane = true
 					end
-					state.pane_id = parsed.pane_id
+					state.pane_id = parsed_pane
 					state.window_id = parsed.window_id ~= "" and parsed.window_id or nil
 					state.window_name = parsed.window_name
 					state.session_name = parsed.session_name
@@ -416,17 +719,21 @@ local function probe_pane_window(next_fn)
 					state.pane_top = parsed.pane_top
 					state.pane_active = parsed.pane_active
 				end
+				if parsed_pane == "" and type(target) == "string" and target ~= "" and allow_untargeted then
+					query(nil, false)
+					return
+				end
 				next_fn()
-			elseif type(target) == "string" and target ~= "" then
-				-- Stale target pane: retry untargeted at startup instead of
-				-- leaving the capture empty.
-				query(nil)
+			elseif type(target) == "string" and target ~= "" and allow_untargeted then
+				-- Stale target pane: retry untargeted instead of leaving the
+				-- capture empty.
+				query(nil, false)
 			else
 				next_fn()
 			end
 		end)
 	end
-	query(pane)
+	query(pane, true)
 end
 
 local function start_capture()
@@ -434,6 +741,12 @@ local function start_capture()
 		return
 	end
 	state.capture_started = true
+	state.capture_token = (state.capture_token or 0) + 1
+	local token = state.capture_token
+	local generation = state.generation
+	local function current()
+		return state.capture_token == token and state.generation == generation
+	end
 	local tmux = vim.env.TMUX
 	if tmux == nil or tmux == "" then
 		state.is_tmux = false
@@ -449,12 +762,21 @@ local function start_capture()
 	state.pending = true
 	state.pane_resolution_pending = (vim.env.TMUX_PANE == nil or vim.env.TMUX_PANE == "")
 	probe_pane_window(function()
+		if not current() then
+			return
+		end
 		probe_focus_events(function()
+			if not current() then
+				return
+			end
 			probe_allow_passthrough(function()
-				finish_capture()
-			end)
-		end)
-	end)
+				if not current() then
+					return
+				end
+				finish_capture(current)
+			end, current)
+		end, current)
+	end, current)
 end
 
 -- Async tmux environment capture. Callback fires once the startup pane/window
@@ -521,10 +843,22 @@ function M.attach_image_module(image_module_arg)
 		return false
 	end
 	local original = image.from_file
+	local generation = state.generation
 	local function wrapped(...)
 		local result = original(...)
 		vim.schedule(function()
-			if state.configured then
+			if not state.configured or state.generation ~= generation then
+				return
+			end
+			sync_fallback_timer()
+			if state.window_matches == false or state.pane_matches == false or state.blurred or state.suspended then
+				local reason = "focus"
+				if state.suspended then
+					reason = "suspend"
+				elseif not state.blurred then
+					reason = "tmux"
+				end
+				hide_images(nil, reason)
 				sync_fallback_timer()
 			end
 		end)
@@ -569,6 +903,9 @@ function M.setup(opts)
 			state.blurred = true
 			hide_images(nil, "focus")
 			sync_fallback_timer()
+			if state.is_tmux and state.configured then
+				M._fallback_tick()
+			end
 		end,
 	})
 	vim.api.nvim_create_autocmd("FocusGained", {
@@ -578,6 +915,9 @@ function M.setup(opts)
 			state.blurred = false
 			restore_images(nil)
 			sync_fallback_timer()
+			if state.is_tmux and (state.window_matches == false or state.pane_matches == false) then
+				M._fallback_tick()
+			end
 		end,
 	})
 	vim.api.nvim_create_autocmd("VimSuspend", {
@@ -596,16 +936,16 @@ function M.setup(opts)
 			state.suspended = false
 			restore_images(nil)
 			sync_fallback_timer()
+			if state.is_tmux and (state.window_matches == false or state.pane_matches == false) then
+				M._fallback_tick()
+			end
 		end,
 	})
 	vim.api.nvim_create_autocmd("BufLeave", {
 		group = group,
 		desc = "Pyworks: hide figures belonging to the buffer being left",
 		callback = function(ev)
-			hide_images(function(img)
-				return img.buffer == ev.buf
-			end, "leave")
-			sync_fallback_timer()
+			handle_buffer_leave(ev, "leave")
 		end,
 	})
 	vim.api.nvim_create_autocmd("BufEnter", {
@@ -618,26 +958,69 @@ function M.setup(opts)
 			sync_fallback_timer()
 		end,
 	})
-	vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {
+	vim.api.nvim_create_autocmd("BufWinEnter", {
+		group = group,
+		desc = "Pyworks: re-render figures when a buffer is shown in a window",
+		callback = function(ev)
+			restore_images(function(img)
+				return img.buffer == ev.buf
+			end)
+			sync_fallback_timer()
+		end,
+	})
+	vim.api.nvim_create_autocmd("BufWinLeave", {
+		group = group,
+		desc = "Pyworks: hide figures when a buffer leaves a window",
+		callback = function(ev)
+			handle_buffer_leave(ev, "bufwinleave")
+		end,
+	})
+	vim.api.nvim_create_autocmd("BufHidden", {
+		group = group,
+		desc = "Pyworks: hide figures when their buffer becomes hidden",
+		callback = function(ev)
+			if type(ev.buf) ~= "number" then
+				return
+			end
+			hide_images(function(img)
+				return img.buffer == ev.buf and not image_in_current_tab(img)
+			end, "bufhidden")
+			sync_fallback_timer()
+		end,
+	})
+	vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout", "BufUnload" }, {
 		group = group,
 		desc = "Pyworks: drop image visibility state for deleted buffers",
 		callback = function(ev)
-			for key, entry in pairs(state.hidden) do
-				if entry.image and entry.image.buffer == ev.buf then
-					state.hidden[key] = nil
-				end
+			if type(ev.buf) ~= "number" then
+				return
 			end
-			for _, img in ipairs(current_images()) do
-				if img.buffer == ev.buf then
-					if img.is_rendered == true then
-						clear_image(img)
-					end
-					local key = image_key(img)
-					if key then
-						state.hidden[key] = nil
-					end
-				end
-			end
+			cleanup_for_filter(function(img)
+				return img.buffer == ev.buf
+			end, "delete")
+		end,
+	})
+	vim.api.nvim_create_autocmd("WinLeave", {
+		group = group,
+		desc = "Pyworks: hide figures belonging to the window being left",
+		callback = function()
+			local winid = vim.api.nvim_get_current_win()
+			local buf = vim.api.nvim_win_get_buf(winid)
+			hide_images(function(img)
+				return img.window == winid or (img.window == nil and img.buffer == buf)
+			end, "winleave")
+			sync_fallback_timer()
+		end,
+	})
+	vim.api.nvim_create_autocmd("WinEnter", {
+		group = group,
+		desc = "Pyworks: re-render figures belonging to the entered window",
+		callback = function()
+			local winid = vim.api.nvim_get_current_win()
+			local buf = vim.api.nvim_win_get_buf(winid)
+			restore_images(function(img)
+				return img.window == winid or (img.window == nil and img.buffer == buf)
+			end)
 			sync_fallback_timer()
 		end,
 	})
@@ -649,22 +1032,37 @@ function M.setup(opts)
 			if not winid then
 				return
 			end
-			for key, entry in pairs(state.hidden) do
-				if entry.image and entry.image.window == winid then
-					state.hidden[key] = nil
-				end
-			end
-			for _, img in ipairs(current_images()) do
-				if img.window == winid then
-					if img.is_rendered == true then
-						clear_image(img)
-					end
-					local key = image_key(img)
-					if key then
-						state.hidden[key] = nil
-					end
-				end
-			end
+			cleanup_for_filter(function(img)
+				return img.window == winid
+			end, "winclosed")
+		end,
+	})
+	vim.api.nvim_create_autocmd("TabLeave", {
+		group = group,
+		desc = "Pyworks: hide figures when leaving a tab page",
+		callback = function()
+			hide_images(function(img)
+				return image_in_current_tab(img)
+			end, "tableave")
+			sync_fallback_timer()
+		end,
+	})
+	vim.api.nvim_create_autocmd("TabEnter", {
+		group = group,
+		desc = "Pyworks: refresh figure visibility when entering a tab page",
+		callback = function()
+			hide_images(function(img)
+				return not image_in_current_tab(img)
+			end, "tabenter")
+			restore_images(nil)
+			sync_fallback_timer()
+		end,
+	})
+	vim.api.nvim_create_autocmd("QuitPre", {
+		group = group,
+		desc = "Pyworks: hide figures before quitting",
+		callback = function()
+			hide_images(nil, "quit")
 			sync_fallback_timer()
 		end,
 	})
@@ -673,19 +1071,16 @@ function M.setup(opts)
 		pattern = "MoltenDeinitPost",
 		desc = "Pyworks: clear image visibility state on Molten deinit/reload",
 		callback = function()
-			for _, img in ipairs(current_images()) do
-				if img.is_rendered == true then
-					clear_image(img)
-				end
-			end
-			state.hidden = {}
-			sync_fallback_timer()
+			cleanup_for_filter(function()
+				return true
+			end, "deinit")
 		end,
 	})
 	vim.api.nvim_create_autocmd("VimLeavePre", {
 		group = group,
 		desc = "Pyworks: stop the visibility fallback timer on exit",
 		callback = function()
+			state.generation = (state.generation or 0) + 1
 			stop_fallback_timer()
 			state.hidden = {}
 		end,
@@ -695,6 +1090,13 @@ function M.setup(opts)
 	state.blurred = false
 	state.suspended = false
 	state.hidden = {}
+	state.pane_matches = nil
+	state.active_pane_id = nil
+	state.active_window_id = nil
+	state.window_matches = nil
+	state.poll_token = 0
+	state.poll_in_flight = false
+	state.timer_interval_ms = nil
 	start_capture()
 	if package.loaded["image"] then
 		M.attach_image_module(package.loaded["image"])
@@ -747,16 +1149,25 @@ function M.get_tmux_info()
 		pane_top = state.pane_top,
 		pane_active = state.pane_active,
 		active_window_id = state.active_window_id,
+		active_pane_id = state.active_pane_id,
 		window_matches = state.window_matches,
+		pane_matches = state.pane_matches,
 		poll_interval_ms = state.poll_interval_ms,
+		effective_poll_interval_ms = desired_poll_interval(),
 		fallback_timer_running = state.timer_running == true,
 	}
 end
 
--- Fallback visibility tick: compare the active tmux window with the window
--- captured at startup. Runs only while figures are rendered/held hidden.
+-- Poll tick: compare the client-active tmux window AND pane with the target
+-- captured at startup. Runs while any image objects/pending renders/hidden
+-- entries exist under tmux. Async callbacks are guarded by a token+generation
+-- so stale responses after teardown/new ticks cannot mutate state.
 function M._fallback_tick()
 	if not state.configured then
+		return
+	end
+	if state.suspended then
+		sync_fallback_timer()
 		return
 	end
 	if not state.is_tmux then
@@ -764,6 +1175,12 @@ function M._fallback_tick()
 		return
 	end
 	local images = reconcile_hidden()
+	if state.pending then
+		sync_fallback_timer()
+		return
+	end
+	retry_hidden_clears()
+	images = reconcile_hidden()
 	if not has_active_figures(images) then
 		sync_fallback_timer()
 		return
@@ -771,33 +1188,117 @@ function M._fallback_tick()
 	if state.poll_in_flight then
 		return
 	end
+	local generation = state.generation
+	state.poll_token = (state.poll_token or 0) + 1
+	local token = state.poll_token
 	state.poll_in_flight = true
-	run_tmux({ "display-message", "-p", "#{window_id}" }, function(ok, stdout)
+	local function current()
+		return state.configured and state.generation == generation and state.poll_token == token
+	end
+	local function finish()
+		if not current() then
+			return
+		end
 		state.poll_in_flight = false
-		if not ok then
-			sync_fallback_timer()
+		sync_fallback_timer()
+	end
+	local function evaluate(active_window, active_pane)
+		if not current() then
 			return
 		end
-		local active = trim(stdout)
-		if active == "" then
-			sync_fallback_timer()
-			return
+		state.active_window_id = active_window
+		if active_pane ~= nil and active_pane ~= "" then
+			state.active_pane_id = active_pane
 		end
-		state.active_window_id = active
 		local startup_window = state.window_id
 		if startup_window == nil or startup_window == "" then
-			sync_fallback_timer()
+			finish()
 			return
 		end
-		if active ~= startup_window then
-			state.window_matches = false
-			hide_images(nil, "tmux")
-		else
-			state.window_matches = true
-			restore_images(nil)
+		local window_ok = active_window == startup_window
+		local pane_known = type(state.pane_id) == "string" and state.pane_id ~= ""
+		if pane_known and (active_pane == nil or active_pane == "") then
+			if not window_ok then
+				state.window_matches = false
+				hide_images(nil, "tmux")
+				finish()
+			else
+				-- Incomplete active pane capture: keep previous state and retry
+				-- on the next tick instead of guessing.
+				finish()
+			end
+			return
 		end
-		sync_fallback_timer()
-	end)
+		local was_mismatch = state.window_matches == false or state.pane_matches == false
+		local pane_ok = true
+		state.window_matches = window_ok
+		if pane_known then
+			pane_ok = active_pane == state.pane_id
+			state.pane_matches = pane_ok
+		else
+			state.pane_matches = nil
+		end
+		local matches = window_ok and pane_ok
+		if matches then
+			if was_mismatch and state.blurred then
+				-- Authoritative tmux evidence that the window/pane switch was
+				-- reversed: clear a missed-FocusGained blur latch.
+				state.blurred = false
+			end
+			restore_images(nil)
+		else
+			hide_images(nil, "tmux")
+		end
+		finish()
+	end
+	local function query_active()
+		if not current() then
+			return
+		end
+		run_tmux({ "display-message", "-p", "#{window_id}|#{pane_id}" }, function(ok, stdout)
+			if not current() then
+				return
+			end
+			if not ok then
+				finish()
+				return
+			end
+			local output = trim(stdout)
+			local raw_window, raw_pane = output:match("^([^|]*)|?(.*)$")
+			local active_window = trim(raw_window)
+			local active_pane = trim(raw_pane)
+			if active_window == "" then
+				finish()
+				return
+			end
+			evaluate(active_window, active_pane ~= "" and active_pane or nil)
+		end)
+	end
+	local startup_known = type(state.window_id) == "string"
+		and state.window_id ~= ""
+		and type(state.pane_id) == "string"
+		and state.pane_id ~= ""
+	if startup_known then
+		query_active()
+	else
+		-- Startup capture failed or timed out: re-probe our pane/window target
+		-- instead of silently becoming a no-op forever.
+		probe_pane_window(function()
+			if not current() then
+				return
+			end
+			if
+				type(state.window_id) ~= "string"
+				or state.window_id == ""
+				or type(state.pane_id) ~= "string"
+				or state.pane_id == ""
+			then
+				finish()
+				return
+			end
+			query_active()
+		end, current)
+	end
 end
 
 function M._is_fallback_running()
@@ -816,7 +1317,11 @@ end
 -- and clean teardown; runtime deinit uses the MoltenDeinitPost autocmd.
 function M.teardown()
 	vim.validate({})
+	state.generation = (state.generation or 0) + 1
+	state.configured = false
 	stop_fallback_timer()
+	state.poll_token = 0
+	state.capture_token = 0
 	state.poll_in_flight = false
 	if state.augroup then
 		pcall(vim.api.nvim_del_augroup_by_id, state.augroup)
@@ -831,7 +1336,6 @@ function M.teardown()
 			state.image_module.from_file = state.image_original_from_file
 		end)
 	end
-	state.configured = false
 	state.is_tmux = false
 	state.capture_started = false
 	state.capture_ready = false
@@ -848,7 +1352,10 @@ function M.teardown()
 	state.pane_top = nil
 	state.pane_active = nil
 	state.active_window_id = nil
+	state.active_pane_id = nil
 	state.window_matches = nil
+	state.pane_matches = nil
+	state.poll_interval_ms = DEFAULT_POLL_MS
 	state.repaired_tmux_marker = false
 	state.repaired_marker = nil
 	state.repaired_tmux_pane = false
