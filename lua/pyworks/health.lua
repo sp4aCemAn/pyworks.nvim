@@ -229,14 +229,20 @@ function M.check()
 					local tmux_env = type(info.env) == "table" and info.env or {}
 					health.info("Toolbox repair: resolved TMUX_PANE=" .. tostring(tmux_env.TMUX_PANE or "unknown"))
 				end
+				local effective_poll = info.effective_poll_interval_ms or info.poll_interval_ms or 500
 				if info.focus_events == "on" then
-					health.ok("tmux focus-events: on (event-driven hide/show on focus change)")
+					health.ok(
+						string.format(
+							"tmux focus-events: on (event-driven hide/show; %s ms safety poll while figures exist)",
+							tostring(effective_poll)
+						)
+					)
 				elseif info.focus_events == "off" or info.focus_events == "unknown" then
 					health.warn(
 						string.format(
-							"tmux focus-events: %s — using the %s ms active-window fallback while figures are rendered",
+							"tmux focus-events: %s — using the %s ms active window/pane fallback while figures exist",
 							tostring(info.focus_events),
-							tostring(info.poll_interval_ms or 500)
+							tostring(effective_poll)
 						),
 						{ "Add 'set -g focus-events on' to ~/.tmux.conf for event-driven hiding" }
 					)
@@ -250,7 +256,7 @@ function M.check()
 					)
 				end
 				if info.fallback_timer_running then
-					health.info("Visibility fallback timer active (figures rendered under tmux)")
+					health.info("Visibility poll timer active (figures or pending renders under tmux)")
 				end
 			else
 				health.info("Multiplexer: none (not running under tmux)")

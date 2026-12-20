@@ -626,6 +626,14 @@ function M.format(report)
 			format_value(tmux.fallback_timer_running)
 		)
 	)
+	add(
+		string.format(
+			"  active_pane=%s pane_matches=%s effective_poll_ms=%s",
+			format_value(tmux.active_pane_id),
+			format_value(tmux.pane_matches),
+			format_value(tmux.effective_poll_interval_ms)
+		)
+	)
 
 	local notes = as_table(report.notes)
 	if #notes > 0 then

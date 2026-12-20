@@ -256,24 +256,39 @@ latches only on success, so installing pynvim mid-session is picked up
 on the next check; a repeat call in-session returns success (in-flight),
 not a spurious failure.
 
-## Image visibility policy (image/visibility.lua) — Slice 1b
+## Image visibility policy (image/visibility.lua)
 
 Pyworks owns figure hide/show independently of who called `image.setup`
 (pyworks' defaults or a user lazy.nvim spec): the policy only uses
-image.nvim's public image objects (`image.get_images()`, `image:clear(true)`,
+image.nvim's public image objects (`image.get_images()`, `image:clear(false)`,
 `image:render()`), so a user-owned setup gets the same persistence fix.
 
+- **Hidden images are cleared non-shallow** (`image:clear(false)`) so
+  image.nvim removes them from its shared state table; a shallow clear leaves
+  the object in state, where `window_overlap_clear_enabled`'s redraw scheduler
+  can re-render it behind our back. Visibility retains its own object
+  reference in `state.hidden` (and cancels `pending_transform_key`), retries
+  failed clears, and only drops hidden state after an actual successful
+  clear/render.
 - **Autocmds** (single `PyworksImageVisibility` augroup, all with `desc`):
-  clear on `FocusLost`/`VimSuspend`/`BufLeave` (remember hidden images),
-  re-render on `FocusGained`/`VimResume`/`BufEnter` when not blurred/suspended
-  and the tmux window matches; clean up on `BufDelete`/`BufWipeout`,
+  hide on `FocusLost`/`VimSuspend`/`BufLeave`/`BufWinLeave`/`BufHidden`/
+  `WinLeave`/`TabLeave`/`QuitPre`; restore on `FocusGained`/`VimResume`/
+  `BufEnter`/`BufWinEnter`/`WinEnter`/`TabEnter` when not blurred/suspended
+  and the tmux target matches, only for images whose window/buffer is visible
+  in the current tab page; clean up on `BufDelete`/`BufWipeout`/`BufUnload`,
   `WinClosed`, `User MoltenDeinitPost` (reload/deinit) and stop the timer on
-  `VimLeavePre`. No per-buffer augroups.
+  `VimLeavePre`. Cleanup of failed clears is retained as a retryable tombstone;
+  no per-buffer augroups. `BufLeave` keeps figures visible when the same
+  buffer is still shown in another split of the current tab.
 - **tmux startup capture (async, no UI-thread probes)**: at `setup()` time
   visibility captures our pane/window/session/pane-position (targeted
   display-message) plus `allow-passthrough` (`show -Apv`) and `focus-events`
-  (`show -gv`) through `utils.async_system_call` (1s query timeout). Values are
-  exposed by `get_tmux_info()` for `:PyworksOutputDebug` and health.
+  (`show -gv`) through `utils.async_system_call` (1s query timeout). Capture
+  callbacks and polls are guarded by tokens + generation so stale async
+  responses after teardown cannot mutate state; a failed startup capture is
+  re-probed by the poll instead of becoming a permanent no-op. Values are
+  exposed by `get_tmux_info()` (`active_pane_id`, `pane_matches`,
+  `effective_poll_interval_ms` included) for `:PyworksOutputDebug` and health.
 - **Toolbox repair**: when `TERM` starts with `tmux` and `TMUX` is unset,
   derive the socket-shaped marker
   `<TMUX_TMPDIR or /tmp>/tmux-<uid>/default,0,main,0` (tmux parses the first
@@ -283,33 +298,47 @@ image.nvim's public image objects (`image.get_images()`, `image:clear(true)`,
   resolution is in flight (`needs_tmux_env_wait`/`when_tmux_ready`) so
   image.nvim's module-load pane-origin lookup targets our pane; when
   `TMUX_PANE` already exists no wait is needed. `opts.image.tmux_toolbox_repair
-  = false` (or top-level `tmux_toolbox_repair = false`) disables the repair
-  (merged schema lands in Slice 2).
-- **Fallback timer**: when tmux `focus-events` is `off` or `unknown`, a
-  500 ms `vim.uv` timer (`opts.image.tmux_poll_ms`, `0` disables) compares
-  `tmux display-message -p '#{window_id}'` with the startup window. Active
-  window differs → hide rendered figures (held hidden so the timer keeps
-  running to detect the return); matches again → re-render. The timer only
-  runs while figures are rendered or held hidden under tmux and is stopped
-  when idle/not under tmux/suspended/cleaned up. An `image.from_file` wrapper
-  (installed when the module is available or after pyworks-owned setup) plus
-  event-driven `refresh()` start it when a figure appears; `focus-events on`
-  never uses the timer.
+  = false` (or top-level `tmux_toolbox_repair = false`) disables the repair.
+- **Visibility poll timer**: a `vim.uv` timer runs while **any** live image
+  object exists — including pending async transforms (`is_rendered=false`)
+  and held-hidden images — and stops when no images/hidden entries remain,
+  outside tmux, suspended, cleaned up, or when `opts.image.tmux_poll_ms = 0`.
+  It polls `tmux display-message -p '#{window_id}|#{pane_id}'` (client-active
+  context) and compares both against the startup window and pane: either
+  mismatch hides figures (held hidden so the timer detects the return), a
+  match restores them. With tmux `focus-events` off/unknown it runs at
+  `tmux_poll_ms` (500 ms default); with `focus-events on` it keeps a slower
+  safety poll (`max(4×, 2000 ms)`) so a missed focus event cannot strand
+  figures, and a missed-FocusGained blur latch clears after an observed
+  tmux mismatch → match transition. An `image.from_file` wrapper (installed
+  when the module is available or after pyworks-owned setup), event-driven
+  `refresh()`, and `presentation`/`inline_figure` render/clear paths call
+  `visibility.refresh()` so the timer arms promptly after a figure appears or
+  clears. Hidden/detached buffers are parked offscreen by `inline_figure`
+  (`window=nil`, geometry `-10000`) rather than rendered — image.nvim treats
+  `window=nil` as screen-absolute and would otherwise paint over a dashboard or
+  another buffer.
 - **image.nvim defaults** (`dependencies.configure_image`):
   `window_overlap_clear_enabled = true`, `tmux_show_only_in_active_window =
   true` (user lazy specs/opts still win via single-owner no-stomp).
 - **Inspector/news**: `notebook/output_debug.lua` (`:PyworksOutputDebug
-  [json]`) reads visibility's captured tmux state, both extmark namespaces on
-  the current cell's anchor rows, image.nvim objects (`geometry`,
-  `rendered_geometry`, flags) and computes the expected top row from the
+  [json]`) reads visibility's captured tmux state (including active pane,
+  pane match, effective poll interval), both extmark namespaces on the current
+  cell's anchor rows, image.nvim objects (`geometry`, `rendered_geometry`,
+  flags) and computes the expected top row from the
   `screenpos(win, L, 1).row + 1 + m + Σ(H + 1)` formula. `health.lua` reports
   the tmux verdict with exact `set -g …` fixes.
 
-Tests: `tests/visibility_spec.lua` (stub `image` + stubbed tmux commands:
-toolbox repair, focus/suspend/buffer-leave, fallback clear/render, no timer
-idle or outside tmux, cleanup/teardown), `tests/output_debug_spec.lua`
-(pure formatter/JSON/expected-row math + collector smoke),
-`tests/dependencies_spec.lua` (flipped defaults), `tests/health_spec.lua`.
+Tests: `tests/visibility_spec.lua` (stub `image` modeling shared state,
+non-shallow clear/restore, failed clears, pending transforms + stubbed tmux
+commands: toolbox repair, focus/suspend/buffer/window/tab events, timer
+liveness for pending/present images, window+pane poll, capture retry,
+focus-events-on safety poll, overlap resurrection guard, cleanup/teardown),
+`tests/inline_figure_spec.lua`/`tests/presentation_spec.lua` (hidden-buffer
+parking, current-tab guards, visibility refresh hooks, MoltenDeinitPost
+targeting), `tests/output_debug_spec.lua` (pure formatter/JSON/expected-row
+math + collector smoke), `tests/dependencies_spec.lua` (flipped defaults),
+`tests/health_spec.lua`.
 
 ## Invariants
 

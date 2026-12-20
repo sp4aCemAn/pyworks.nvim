@@ -135,12 +135,15 @@ describe("output_debug", function()
 					pane_left = 0,
 					pane_top = 0,
 					active_window_id = "@2",
+					active_pane_id = "%5",
 					window_matches = false,
+					pane_matches = false,
 					capture_ready = true,
 					capture_pending = false,
 					repaired_tmux_marker = true,
 					repaired_tmux_pane = true,
 					poll_interval_ms = 500,
+					effective_poll_interval_ms = 500,
 					fallback_timer_running = true,
 				},
 				notes = { "example note" },
@@ -166,6 +169,7 @@ describe("output_debug", function()
 			assert.truthy(text:match("allow_passthrough=on focus_events=off"))
 			assert.truthy(text:match("captured_window=@1 active_window=@2 matches=false"))
 			assert.truthy(text:match("repaired_marker=true repaired_pane=true"))
+			assert.truthy(text:match("active_pane=%%5 pane_matches=false effective_poll_ms=500"))
 			assert.truthy(text:match("example note"))
 		end)
 

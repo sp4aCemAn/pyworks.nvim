@@ -303,10 +303,12 @@ recommends iTerm2 (`:304`) although iTerm2 is reported unsupported (`:36-38`).
   `window_overlap_clear_enabled = true` (both `false` today, `:182-185`). The first is the switch
   that enables image.nvim's only tmux hide path.
 - pyworks adds its own visibility policy, independent of who called `image.setup`: clear on
-  `FocusLost`/`VimSuspend`/buffer-leave, re-render on return. When the tmux server has
-  `focus-events` off (or it cannot be determined), a 500 ms check runs as a fallback — **only while
-  figures are rendered under tmux** — comparing the tmux active window with the window captured at
-  startup.
+  `FocusLost`/`VimSuspend`/buffer/window/tab leave, re-render on return. A poll runs **only while
+  figures exist under tmux** (including pending async transforms and held-hidden images), comparing
+  the client-active tmux **window and pane** with the target captured at startup (`tmux_poll_ms`,
+  slower safety poll when `focus-events` is on); hidden images are cleared non-shallow so
+  image.nvim's overlap scheduler cannot re-render them, and hidden/detached buffers park images
+  offscreen instead of rendering screen-absolute coordinates over another buffer/dashboard.
 - **Toolbox repair**: when `TERM` starts with `tmux` and `TMUX` is unset (a container stripped
   it), pyworks derives the socket-shaped `TMUX` marker and resolves `TMUX_PANE` itself, moving the
   user's private `options.lua` workaround into the plugin. `TMUX_PANE` also fixes image.nvim's
@@ -773,7 +775,7 @@ image = {
   backend = "auto",               -- "auto"|"kitty"|"sixel"|"ueberzug"|"none"; replaces image_backend
   overlap_clear = true,           -- image.nvim window_overlap_clear_enabled (was false)
   tmux_active_window_only = true, -- image.nvim tmux_show_only_in_active_window (was false)
-  tmux_poll_ms = 500,             -- visibility fallback when focus-events is off; 0 disables
+  tmux_poll_ms = 500,             -- tmux window/pane poll (slow safety poll when focus-events on); 0 disables
   tmux_toolbox_repair = "auto",   -- derive TMUX/TMUX_PANE when a container strips them
   max_width = 150, max_height = 40,
 },
@@ -1080,8 +1082,9 @@ the `≥ 0.10` version claims per Q18.
 Human checklist, on the Ghostty → tmux → toolbox chain and once in a direct Ghostty run: a figure
 in a mid-buffer cell; a figure in the last cell; two figures in one cell; twelve figures in one
 cell; a long DataFrame followed by a figure; a folded cell with a figure; edits above and below a
-figure cell; window resize; switching tmux windows and back with `focus-events` on and off; nvim
-in a lower pane; `:checkhealth` agreeing with what is on screen; iTerm2 or a no-backend SSH
+figure cell; window resize; switching tmux windows and back with `focus-events` on and off;
+switching panes inside one tmux window; opening the snacks dashboard (or another buffer) over a
+buffer with figures; nvim in a lower pane; `:checkhealth` agreeing with what is on screen; iTerm2 or a no-backend SSH
 session showing the placeholder with working yank, save and open-external; an exception cell opens
 the error float non-focused, `q`/`<Esc>` returns to the notebook cursor, `y` copies the traceback,
 notify/off modes work; a >500-line traceback shows the truncation footer; inline Python text

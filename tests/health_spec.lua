@@ -208,6 +208,42 @@ describe("health", function()
 		assert.is_truthy(combined:match("Python virtual environment found at /proj/%.myvenv"))
 	end)
 
+	it("reports the focus-events-on visibility safety poll", function()
+		local saved_visibility = package.loaded["pyworks.image.visibility"]
+		local saved_image = package.loaded["image"]
+		package.loaded["pyworks.image.visibility"] = {
+			get_tmux_info = function()
+				return {
+					is_tmux = true,
+					env = { TMUX_PANE = "%1" },
+					session_name = "main",
+					window_name = "nvim",
+					pane_id = "%1",
+					window_id = "@1",
+					focus_events = "on",
+					allow_passthrough = "on",
+					poll_interval_ms = 500,
+					effective_poll_interval_ms = 2000,
+					capture_pending = false,
+					fallback_timer_running = true,
+				}
+			end,
+		}
+		package.loaded["image"] = nil
+
+		health.check()
+
+		package.loaded["pyworks.image.visibility"] = saved_visibility
+		package.loaded["image"] = saved_image
+
+		local oks = table.concat(messages("ok"), "\n")
+		assert.is_truthy(
+			oks:match("focus%-events: on %(event%-driven hide/show; 2000 ms safety poll while figures exist%)")
+		)
+		local infos = table.concat(messages("info"), "\n")
+		assert.is_truthy(infos:match("Visibility poll timer active %(figures or pending renders under tmux%)"))
+	end)
+
 	it("reports tmux visibility state honestly with exact fixes", function()
 		local saved_visibility = package.loaded["pyworks.image.visibility"]
 		local saved_image = package.loaded["image"]
@@ -223,6 +259,7 @@ describe("health", function()
 					focus_events = "off",
 					allow_passthrough = "off",
 					poll_interval_ms = 500,
+					effective_poll_interval_ms = 500,
 					capture_pending = false,
 					fallback_timer_running = false,
 				}
@@ -239,6 +276,7 @@ describe("health", function()
 
 		local warns = table.concat(messages("warn"), "\n")
 		assert.is_truthy(warns:match("focus%-events: off"))
+		assert.is_truthy(warns:match("active window/pane fallback"))
 		assert.is_truthy(warns:match("allow%-passthrough: off"))
 		local advice_lines = {}
 		for _, args in ipairs(calls.warn) do

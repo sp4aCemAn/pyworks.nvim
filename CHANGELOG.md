@@ -106,6 +106,27 @@ All notable changes to pyworks.nvim will be documented in this file.
 
 ### Fixed
 
+- **Intermittent figure persistence across tmux windows, panes and buffer
+  switches**: the visibility poll timer is now armed/kept alive for any live
+  image object (including pending async `magick_cli` transforms) instead of
+  only after an already-rendered `image.from_file`, and it compares the
+  client-active tmux window **and pane** with the startup target (with a
+  slower safety poll when `focus-events` is on and re-probe on failed
+  capture). Hidden images use non-shallow `image:clear(false)` so
+  image.nvim's overlap scheduler cannot re-render them on redraw; failed
+  clears/renders are retried and keep hidden state; window/tab/buffer
+  visibility events (`WinLeave`/`WinEnter`, `TabLeave`/`TabEnter`,
+  `BufWinEnter`/`BufWinLeave`/`BufHidden`/`BufUnload`, `QuitPre`) and
+  current-tab visibility checks restore only on-screen figures. Hidden or
+  detached buffers now park images offscreen instead of rendering with
+  `window=nil` (which image.nvim treats as screen-absolute and could paint
+  over a dashboard/other buffer); `presentation`/`inline_figure` render/clear
+  paths call `visibility.refresh()`, and `MoltenDeinitPost` cleanup targets
+  the event buffer consistently across presentation/inline figure/output
+  model modules. Tests: expanded `tests/visibility_spec.lua` plus
+  hidden-buffer/dashboard, refresh-hook and cleanup-target regressions in
+  `tests/inline_figure_spec.lua`, `tests/presentation_spec.lua` and
+  `tests/output_model_spec.lua`.
 - **Raw config no longer leaks to dependency/visibility/keymap consumers
   (eval F10)**: `setup()` passes only the merged, validated and normalized
   config to `dependencies.setup`, `configure_dependencies`,

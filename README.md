@@ -287,7 +287,7 @@ require("pyworks").setup({
     backend = "auto",                  -- "auto"|"kitty"|"sixel"|"ueberzug"|"none"
     overlap_clear = true,              -- window_overlap_clear_enabled
     tmux_active_window_only = true,    -- tmux_show_only_in_active_window
-    tmux_poll_ms = 500,                -- visibility fallback when focus-events is off
+    tmux_poll_ms = 500,                -- tmux window/pane poll (slow safety poll when focus-events on)
     tmux_toolbox_repair = "auto",      -- derive stripped TMUX/TMUX_PANE in containers
     max_width = 150,
     max_height = 40,
